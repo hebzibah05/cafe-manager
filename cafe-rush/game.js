@@ -40,6 +40,7 @@
   const pauseRestartBtn = document.getElementById("pause-restart-btn");
   const restartBtn = document.getElementById("restart-btn");
   const summaryNextBtn = document.getElementById("summary-next-btn");
+  const playAgainBtn = document.getElementById("play-again-btn");
   const retryBarBtn = document.getElementById("retry-bar-btn");
   const pauseBtn = document.getElementById("pause-btn");
   const muteBtn = document.getElementById("mute-btn");
@@ -3421,6 +3422,10 @@
       if (state.level === 1) startLevel2();
       else startShift();
     });
+  }
+  // Play Again always restores the Tutorial (Training) cleanly
+  if (playAgainBtn) {
+    playAgainBtn.addEventListener("click", startTraining);
   }
   retryBarBtn.addEventListener("click", retryCurrentMode);
   muteBtn.addEventListener("click", toggleMute);
