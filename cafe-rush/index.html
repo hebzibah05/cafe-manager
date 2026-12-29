@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Morning Pour — Cafe Simulation</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="game-shell">
+    <div class="canvas-stage">
+      <canvas
+        id="game-canvas"
+        width="1280"
+        height="720"
+        aria-label="Morning Pour 2D cafe simulation game"
+      ></canvas>
+
+      <div class="corner-controls" aria-label="Game controls">
+        <button id="mute-btn" class="icon-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle sound">
+          <span id="mute-icon">🔊</span>
+        </button>
+        <button id="pause-btn" class="icon-btn" type="button" title="Pause (P)" aria-label="Pause game" hidden>
+          ⏸
+        </button>
+        <button id="restart-corner-btn" class="icon-btn" type="button" title="Restart Shift" aria-label="Restart shift" hidden>
+          ↻
+        </button>
+      </div>
+
+      <section id="title-overlay" class="overlay" aria-labelledby="game-title">
+        <div class="card title-card">
+          <div class="badge">Single-Screen 2D Cafe Sim</div>
+          <h1 id="game-title">Morning Pour</h1>
+          <p class="subtitle">
+            Brew espresso, steam milk, drizzle syrup, and bake croissants while
+            balancing ingredients, clock time, and customer satisfaction.
+          </p>
+
+          <div class="legend-grid">
+            <div class="legend-item">
+              <span class="dot dot-beans"></span>
+              <span><strong>Beans</strong> · Espresso (1)</span>
+            </div>
+            <div class="legend-item">
+              <span class="dot dot-milk"></span>
+              <span><strong>Milk</strong> · Steamer (2)</span>
+            </div>
+            <div class="legend-item">
+              <span class="dot dot-syrup"></span>
+              <span><strong>Syrup</strong> · Pump (3)</span>
+            </div>
+            <div class="legend-item">
+              <span class="dot dot-pastry"></span>
+              <span><strong>Pastry</strong> · Oven (4)</span>
+            </div>
+          </div>
+
+          <button id="start-btn" class="primary-btn" type="button">
+            Start Shift
+          </button>
+
+          <p class="hint">
+            Click stations to prep · Restock before running dry · Click matching customer to serve
+          </p>
+        </div>
+      </section>
+
+      <section id="pause-overlay" class="overlay" hidden aria-labelledby="pause-title">
+        <div class="card compact-card">
+          <h2 id="pause-title">Shift Paused</h2>
+          <p class="subtitle">Take a breather — your espresso stays warm.</p>
+          <div class="btn-row">
+            <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+            <button id="pause-restart-btn" class="secondary-btn" type="button">Restart</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="gameover-overlay" class="overlay" hidden aria-labelledby="summary-title">
+        <div class="card summary-card">
+          <div id="summary-badge" class="badge">Shift Complete</div>
+          <h2 id="summary-title">Morning Rush Wrapped!</h2>
+          <div id="summary-stars" class="stars" aria-label="Rating">★★★★★</div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span class="stat-label">Net Profit</span>
+              <span id="stat-profit" class="stat-value">$0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Revenue</span>
+              <span id="stat-revenue" class="stat-value">$0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Served / Missed</span>
+              <span id="stat-orders" class="stat-value">0 / 0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Satisfaction</span>
+              <span id="stat-satisfaction" class="stat-value">100%</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Restock Spent</span>
+              <span id="stat-restock" class="stat-value">$0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Best Combo</span>
+              <span id="stat-combo" class="stat-value">x0</span>
+            </div>
+          </div>
+
+          <p id="summary-note" class="subtitle"></p>
+
+          <button id="restart-btn" class="primary-btn" type="button">
+            Play Another Shift
+          </button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
