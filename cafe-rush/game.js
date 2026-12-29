@@ -32,6 +32,7 @@
   const resumeBtn = document.getElementById("resume-btn");
   const pauseRestartBtn = document.getElementById("pause-restart-btn");
   const restartBtn = document.getElementById("restart-btn");
+  const summaryNextBtn = document.getElementById("summary-next-btn");
   const retryBarBtn = document.getElementById("retry-bar-btn");
   const pauseBtn = document.getElementById("pause-btn");
   const muteBtn = document.getElementById("mute-btn");
@@ -47,6 +48,7 @@
   const summaryBadge = document.getElementById("summary-badge");
   const summaryTitle = document.getElementById("summary-title");
   const summaryStars = document.getElementById("summary-stars");
+  const summaryReason = document.getElementById("summary-reason");
   const summaryNote = document.getElementById("summary-note");
   const statProfit = document.getElementById("stat-profit");
   const statRevenue = document.getElementById("stat-revenue");
@@ -246,6 +248,7 @@
       screenFlashColor: "rgba(255, 255, 255, 0)",
       endedEarly: false,
       levelWon: false,
+      finishReason: "",
       frozenHudSnapshot: null
     };
   }
@@ -863,7 +866,7 @@
   function resetPlayfield(isTraining, level = isTraining ? 0 : 2) {
     Object.assign(state, createFreshState(isTraining, level));
     resetRegistry(state.objects);
-    pointer.hoverId = null;
+    clearHeldInput();
     syncObjectStates();
   }
 
@@ -965,10 +968,11 @@
     }
   }
 
-  function finishLevel1(won) {
+  function finishLevel1(won, reasonCode = won ? "goal_reached" : "satisfaction_depleted") {
     mode = "gameover";
     state.levelWon = won;
     state.endedEarly = !won;
+    state.finishReason = reasonCode;
     freezeHudReadout();
     pauseBtn.disabled = true;
     retryBarBtn.disabled = false;
@@ -995,19 +999,30 @@
     statRestock.textContent = `$${state.restockSpent}`;
     statCombo.textContent = `${state.playerAttempt.wrongEntries} err`;
 
+    restartBtn.textContent = "Retry Level 1 (R)";
+    if (summaryNextBtn) summaryNextBtn.hidden = !won;
+
     if (won) {
       summaryBadge.textContent = "Level 1 Complete";
       summaryBadge.classList.remove("warn");
       summaryTitle.textContent = "Espresso Bar Mastered!";
+      if (summaryReason) {
+        summaryReason.textContent = `Reason: Served all ${state.levelTarget} orders in ${formatClock(state.frozenHudSnapshot.elapsedSec)} with ${satRounded}% satisfaction.`;
+        summaryReason.classList.remove("loss");
+      }
       summaryNote.textContent =
-        "Clean order sequencing using Beans and Milk. Hit Full Shift to unlock Syrup and Pastries!";
+        "Clean sequencing using Beans and Milk. Retry Level 1 to beat your time, or advance to Full Shift!";
       audio.finish();
     } else {
       summaryBadge.textContent = "Level 1 Failed";
       summaryBadge.classList.add("warn");
-      summaryTitle.textContent = state.satisfaction <= 0 ? "Satisfaction Ran Low!" : "Time Expired!";
+      summaryTitle.textContent = "Satisfaction Ran Dry!";
+      if (summaryReason) {
+        summaryReason.textContent = `Reason: Customer satisfaction hit 0% (${state.missed} walkouts, ${state.playerAttempt.wrongEntries} wrong steps).`;
+        summaryReason.classList.add("loss");
+      }
       summaryNote.textContent =
-        "Match each ticket position in order (1: Beans, 2: Milk) and restock early.";
+        "Follow each ticket order (1: Beans, 2: Milk) and restock early. Press Retry or R for a clean reset.";
       audio.angryLeave();
     }
 
@@ -1017,6 +1032,7 @@
   function finishShift(endedEarly) {
     mode = "gameover";
     state.endedEarly = endedEarly;
+    state.finishReason = endedEarly ? "satisfaction_depleted" : "shift_complete";
     freezeHudReadout();
     pauseBtn.disabled = true;
     retryBarBtn.disabled = false;
@@ -1042,16 +1058,27 @@
     statRestock.textContent = `$${state.restockSpent}`;
     statCombo.textContent = `x${state.bestCombo}`;
 
+    restartBtn.textContent = "Retry Shift (R)";
+    if (summaryNextBtn) summaryNextBtn.hidden = true;
+
     if (endedEarly) {
       summaryBadge.textContent = "Closed Early";
       summaryBadge.classList.add("warn");
       summaryTitle.textContent = "Satisfaction Ran Dry!";
-      summaryNote.textContent = "The morning line grew too restless. Restock early and run parallel stations.";
+      if (summaryReason) {
+        summaryReason.textContent = `Reason: Customer satisfaction hit 0% before the 02:00 shift ended (${state.missed} walkouts).`;
+        summaryReason.classList.add("loss");
+      }
+      summaryNote.textContent = "Restock early and run parallel stations. Press Retry or R for a clean reset.";
       audio.angryLeave();
     } else {
       summaryBadge.textContent = "Shift Complete";
       summaryBadge.classList.remove("warn");
       summaryTitle.textContent = stars >= 4 ? "Outstanding Morning Rush!" : "Morning Rush Wrapped!";
+      if (summaryReason) {
+        summaryReason.textContent = `Reason: Completed the 02:00 morning rush with ${satRounded}% satisfaction and ${state.served} orders served.`;
+        summaryReason.classList.remove("loss");
+      }
       summaryNote.textContent =
         stars >= 4
           ? "Regulars are already raving about your pour speed and warm croissants."
@@ -1277,11 +1304,11 @@
 
     if (state.hazardsActive) {
       if (state.level === 1 && state.served >= state.levelTarget) {
-        finishLevel1(true);
+        finishLevel1(true, "goal_reached");
         return;
       }
       if (state.satisfaction <= 0) {
-        if (state.level === 1) finishLevel1(false);
+        if (state.level === 1) finishLevel1(false, "satisfaction_depleted");
         else finishShift(true);
         return;
       }
@@ -2117,6 +2144,8 @@
       if (state.trainingStep === 0) statusMsg = "Brew Espresso with Beans";
       else if (state.trainingStep === 2) statusMsg = "Brew Beans + Steam Milk";
       else if (state.trainingStep === 3) statusMsg = "Click Restock on Beans [Q]";
+    } else if (state.level === 1) {
+      statusMsg = `Win: 4 orders · Fail: 0% sat`;
     }
     ctx.fillText(statusMsg, STATUS_CARD.x + 12, STATUS_CARD.y + 37);
   }
@@ -2786,7 +2815,8 @@
   resumeBtn.addEventListener("click", togglePause);
   pauseBtn.addEventListener("click", togglePause);
   pauseRestartBtn.addEventListener("click", retryCurrentMode);
-  restartBtn.addEventListener("click", () => (state.level === 1 && !state.levelWon ? startLevel1() : startShift()));
+  restartBtn.addEventListener("click", retryCurrentMode);
+  if (summaryNextBtn) summaryNextBtn.addEventListener("click", startShift);
   retryBarBtn.addEventListener("click", retryCurrentMode);
   muteBtn.addEventListener("click", toggleMute);
 

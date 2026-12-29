@@ -446,9 +446,28 @@ h2 {
 }
 
 .stat-value {
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 800;
   color: var(--espresso);
+}
+
+.reason-box {
+  margin: 0 auto 10px;
+  max-width: 440px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #edf5ea;
+  border: 1.5px solid #89b98d;
+  color: #25542d;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.reason-box.loss {
+  background: #fbe7e4;
+  border-color: #d88f88;
+  color: #84251f;
 }
 
 @media (max-width: 820px) {
