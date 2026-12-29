@@ -7,118 +7,145 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="game-shell">
-    <div class="canvas-stage">
-      <canvas
-        id="game-canvas"
-        width="1280"
-        height="720"
-        aria-label="Morning Pour 2D cafe simulation game"
-      ></canvas>
-
-      <div class="corner-controls" aria-label="Game controls">
-        <button id="mute-btn" class="icon-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle sound">
+  <div class="app-shell">
+    <!-- Reserved top bar: title, brief objective, and persistent retry/controls -->
+    <header class="chrome-bar top-bar">
+      <div class="brand-group">
+        <span class="brand-title">Morning Pour</span>
+        <span class="brand-brief">Prepare orders while balancing ingredients, time &amp; satisfaction</span>
+      </div>
+      <div class="toolbar-actions" aria-label="Shift controls">
+        <button id="mute-btn" class="bar-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle sound">
           <span id="mute-icon">🔊</span>
+          <span class="btn-label">Sound</span>
         </button>
-        <button id="pause-btn" class="icon-btn" type="button" title="Pause (P)" aria-label="Pause game" hidden>
-          ⏸
+        <button id="pause-btn" class="bar-btn" type="button" title="Pause (P)" aria-label="Pause game" disabled>
+          <span>⏸</span>
+          <span class="btn-label">Pause</span>
         </button>
-        <button id="restart-corner-btn" class="icon-btn" type="button" title="Restart Shift" aria-label="Restart shift" hidden>
-          ↻
+        <button id="retry-bar-btn" class="bar-btn retry-bar-btn" type="button" title="Retry Shift (R)" aria-label="Retry shift" disabled>
+          <span>↻</span>
+          <span class="btn-label">Retry</span>
         </button>
       </div>
+    </header>
 
-      <section id="title-overlay" class="overlay" aria-labelledby="game-title">
-        <div class="card title-card">
-          <div class="badge">Single-Screen 2D Cafe Sim</div>
-          <h1 id="game-title">Morning Pour</h1>
-          <p class="subtitle">
-            Brew espresso, steam milk, drizzle syrup, and bake croissants while
-            balancing ingredients, clock time, and customer satisfaction.
-          </p>
+    <!-- Main playfield stage: fits 960x540 logical canvas with exact 16:9 ratio -->
+    <main class="stage-area" id="stage-area">
+      <div class="canvas-frame" id="canvas-frame">
+        <canvas
+          id="game-canvas"
+          width="960"
+          height="540"
+          aria-label="Morning Pour 960 by 540 2D cafe simulation playfield"
+        ></canvas>
 
-          <div class="legend-grid">
-            <div class="legend-item">
-              <span class="dot dot-beans"></span>
-              <span><strong>Beans</strong> · Espresso (1)</span>
+        <section id="title-overlay" class="overlay" aria-labelledby="game-title">
+          <div class="card title-card">
+            <div class="badge">Single-Screen 2D Cafe Sim · 960×540</div>
+            <h1 id="game-title">Morning Pour</h1>
+            <p class="subtitle">
+              Prepare orders while balancing ingredients, time, and customer
+              satisfaction across the morning rush.
+            </p>
+
+            <div class="legend-grid">
+              <div class="legend-item">
+                <span class="dot dot-beans"></span>
+                <span><strong>Beans</strong> · Espresso (1)</span>
+              </div>
+              <div class="legend-item">
+                <span class="dot dot-milk"></span>
+                <span><strong>Milk</strong> · Steamer (2)</span>
+              </div>
+              <div class="legend-item">
+                <span class="dot dot-syrup"></span>
+                <span><strong>Syrup</strong> · Pump (3)</span>
+              </div>
+              <div class="legend-item">
+                <span class="dot dot-pastry"></span>
+                <span><strong>Pastry</strong> · Oven (4)</span>
+              </div>
             </div>
-            <div class="legend-item">
-              <span class="dot dot-milk"></span>
-              <span><strong>Milk</strong> · Steamer (2)</span>
-            </div>
-            <div class="legend-item">
-              <span class="dot dot-syrup"></span>
-              <span><strong>Syrup</strong> · Pump (3)</span>
-            </div>
-            <div class="legend-item">
-              <span class="dot dot-pastry"></span>
-              <span><strong>Pastry</strong> · Oven (4)</span>
+
+            <button id="start-btn" class="primary-btn" type="button">
+              Start Shift
+            </button>
+          </div>
+        </section>
+
+        <section id="pause-overlay" class="overlay" hidden aria-labelledby="pause-title">
+          <div class="card compact-card">
+            <h2 id="pause-title">Shift Paused</h2>
+            <p class="subtitle">Your espresso stays warm while you catch your breath.</p>
+            <div class="btn-row">
+              <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+              <button id="pause-restart-btn" class="secondary-btn" type="button">Retry Shift</button>
             </div>
           </div>
+        </section>
 
-          <button id="start-btn" class="primary-btn" type="button">
-            Start Shift
-          </button>
+        <section id="gameover-overlay" class="overlay" hidden aria-labelledby="summary-title">
+          <div class="card summary-card">
+            <div id="summary-badge" class="badge">Shift Complete</div>
+            <h2 id="summary-title">Morning Rush Wrapped!</h2>
+            <div id="summary-stars" class="stars" aria-label="Rating">★★★★★</div>
 
-          <p class="hint">
-            Click stations to prep · Restock before running dry · Click matching customer to serve
-          </p>
-        </div>
-      </section>
+            <div class="stats-grid">
+              <div class="stat-box">
+                <span class="stat-label">Net Profit</span>
+                <span id="stat-profit" class="stat-value">$0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Revenue</span>
+                <span id="stat-revenue" class="stat-value">$0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Served / Missed</span>
+                <span id="stat-orders" class="stat-value">0 / 0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Satisfaction</span>
+                <span id="stat-satisfaction" class="stat-value">100%</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Restock Spent</span>
+                <span id="stat-restock" class="stat-value">$0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Best Combo</span>
+                <span id="stat-combo" class="stat-value">x0</span>
+              </div>
+            </div>
 
-      <section id="pause-overlay" class="overlay" hidden aria-labelledby="pause-title">
-        <div class="card compact-card">
-          <h2 id="pause-title">Shift Paused</h2>
-          <p class="subtitle">Take a breather — your espresso stays warm.</p>
-          <div class="btn-row">
-            <button id="resume-btn" class="primary-btn" type="button">Resume</button>
-            <button id="pause-restart-btn" class="secondary-btn" type="button">Restart</button>
+            <p id="summary-note" class="subtitle"></p>
+
+            <button id="restart-btn" class="primary-btn" type="button">
+              Retry Shift
+            </button>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
+    </main>
 
-      <section id="gameover-overlay" class="overlay" hidden aria-labelledby="summary-title">
-        <div class="card summary-card">
-          <div id="summary-badge" class="badge">Shift Complete</div>
-          <h2 id="summary-title">Morning Rush Wrapped!</h2>
-          <div id="summary-stars" class="stars" aria-label="Rating">★★★★★</div>
-
-          <div class="stats-grid">
-            <div class="stat-box">
-              <span class="stat-label">Net Profit</span>
-              <span id="stat-profit" class="stat-value">$0</span>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Revenue</span>
-              <span id="stat-revenue" class="stat-value">$0</span>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Served / Missed</span>
-              <span id="stat-orders" class="stat-value">0 / 0</span>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Satisfaction</span>
-              <span id="stat-satisfaction" class="stat-value">100%</span>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Restock Spent</span>
-              <span id="stat-restock" class="stat-value">$0</span>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Best Combo</span>
-              <span id="stat-combo" class="stat-value">x0</span>
-            </div>
-          </div>
-
-          <p id="summary-note" class="subtitle"></p>
-
-          <button id="restart-btn" class="primary-btn" type="button">
-            Play Another Shift
-          </button>
-        </div>
-      </section>
-    </div>
-  </main>
+    <!-- Reserved bottom bar: always-visible controls & pointer coordinate readout -->
+    <footer class="chrome-bar bottom-bar" aria-label="Instructions">
+      <div class="instructions-text">
+        <span><strong>Prep:</strong> Click stations or 1–4</span>
+        <span class="sep">·</span>
+        <span><strong>Restock:</strong> Q / W / E / T</span>
+        <span class="sep">·</span>
+        <span><strong>Serve:</strong> Click customer or A / S / D / F</span>
+        <span class="sep">·</span>
+        <span><strong>Clear:</strong> X</span>
+        <span class="sep">·</span>
+        <span><strong>Pause:</strong> P</span>
+      </div>
+      <div class="coord-pill" id="coord-readout" title="Logical pointer coordinates mapped via canvas bounding rectangle">
+        Canvas 960×540 · (—, —)
+      </div>
+    </footer>
+  </div>
 
   <script src="game.js"></script>
 </body>
