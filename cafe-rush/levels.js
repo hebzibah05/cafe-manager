@@ -107,6 +107,12 @@
       blockerSpeedScale: 1.15,
       maxActiveBlockers: 2,
       minClearGapSeconds: 2.2,
+      victoryCriteria: Object.freeze({
+        minOrdersServed: 6,
+        minSatisfaction: 50,
+        minNetProfit: 20,
+        requireTimeRemaining: true
+      }),
       positionalCheck: false, // Full-shift rush accepts any order of ingredients on tray
       movingBlockers: true,
       blockers: Object.freeze([

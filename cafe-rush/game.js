@@ -262,6 +262,8 @@
       screenFlashColor: "rgba(255, 255, 255, 0)",
       endedEarly: false,
       levelWon: false,
+      resultLocked: false,
+      resultCount: 0,
       finishReason: "",
       frozenHudSnapshot: null
     };
@@ -365,6 +367,41 @@
     };
   }
 
+  // Evaluates every mandatory Level 2 victory condition without mutating state
+  function evaluateFinalVictory() {
+    const criteria = state.levelCfg && state.levelCfg.victoryCriteria;
+    const netProfit = state.revenue - state.restockSpent;
+    const satRounded = Math.round(state.satisfaction);
+    if (!criteria) {
+      const won = state.served >= state.levelTarget && satRounded > 0;
+      return {
+        won,
+        isNearWin: false,
+        failedReasons: won ? [] : [satRounded <= 0 ? `Satisfaction hit 0%` : `Orders ${state.served}/${state.levelTarget}`]
+      };
+    }
+
+    const failedReasons = [];
+    const ordersOk = state.served >= criteria.minOrdersServed;
+    const satOk = satRounded >= criteria.minSatisfaction;
+    const profitOk = netProfit >= criteria.minNetProfit;
+    const timeOk = !criteria.requireTimeRemaining || state.timeLeft > 0;
+
+    if (!ordersOk) failedReasons.push(`Orders ${state.served}/${criteria.minOrdersServed} (need ${criteria.minOrdersServed})`);
+    if (!satOk) failedReasons.push(`Satisfaction ${satRounded}% (need ${criteria.minSatisfaction}%+)`);
+    if (!profitOk) failedReasons.push(`Net profit ${netProfit < 0 ? "-" : ""}$${Math.abs(netProfit)} (need $${criteria.minNetProfit}+)`);
+    if (!timeOk) failedReasons.push(`Time expired (00:00 left)`);
+
+    const won = ordersOk && satOk && profitOk && timeOk;
+    // Near win: hit orders target (or only 1 short) while missing another mandatory bar
+    const isNearWin = !won && state.served >= criteria.minOrdersServed - 1;
+    return {
+      won,
+      isNearWin,
+      checks: { ordersOk, satOk, profitOk, timeOk },
+      failedReasons
+    };
+  }
   function freezeHudReadout() {
     if (!state.frozenHudSnapshot) {
       const snap = buildHudSnapshot();
@@ -979,6 +1016,8 @@
     state.screenFlash = 0;
     state.blockerWarningTimer = 0;
     state.blockerPenaltyCooldown = 0;
+    state.resultLocked = false;
+    state.resultCount = 0;
     state.frozenHudSnapshot = null;
     resetLevelBlockers(state.blockers);
   }
@@ -1099,7 +1138,11 @@
     }
   }
 
-  function finishLevel2(won, reasonCode) {
+  function finishLevel2(won, reasonCode, victoryReport = null) {
+    // Hard single-result lock: guarantees exactly one result overlay ever appears
+    if (state.resultLocked || mode === "gameover") return;
+    state.resultLocked = true;
+    state.resultCount += 1;
     mode = "gameover";
     state.levelWon = won;
     state.endedEarly = !won;
@@ -1118,7 +1161,7 @@
     if (won) {
       if (satRounded >= 80 && state.missed === 0) stars = 5;
       else if (satRounded >= 65) stars = 4;
-      else if (satRounded >= 45) stars = 3;
+      else if (satRounded >= 50) stars = 3;
       else stars = 2;
     }
 
@@ -1141,23 +1184,26 @@
       summaryBadge.classList.remove("warn");
       summaryTitle.textContent = "Rush Pass Cleared!";
       if (summaryReason) {
-        summaryReason.textContent = `Reason: Served all ${state.levelTarget} orders past moving blockers with ${satRounded}% satisfaction.`;
+        summaryReason.textContent = `Reason: All mandatory criteria met — ${state.served}/${state.levelTarget} orders, ${satRounded}% sat, $${netProfit} profit, ${formatClock(state.frozenHudSnapshot.timeLeftSec)} left.`;
         summaryReason.classList.remove("loss");
       }
       summaryNote.textContent = "Great timing around the pass cart and steam shutter! Try the 02:00 Full Shift next.";
       audio.finish();
     } else {
-      summaryBadge.textContent = "Level 2 Failed";
+      const report = victoryReport || evaluateFinalVictory();
+      summaryBadge.textContent = report.isNearWin ? "Near Win — Missed Goal" : "Level 2 Failed";
       summaryBadge.classList.add("warn");
-      summaryTitle.textContent = reasonCode === "time_up" ? "Rush Clock Expired!" : "Satisfaction Ran Dry!";
+      summaryTitle.textContent = report.isNearWin
+        ? "So Close!"
+        : reasonCode === "time_up"
+        ? "Rush Clock Expired!"
+        : "Satisfaction Ran Dry!";
       if (summaryReason) {
-        summaryReason.textContent =
-          reasonCode === "time_up"
-            ? `Reason: Time ran out with ${state.served}/${state.levelTarget} orders served.`
-            : `Reason: Customer satisfaction hit 0% (${state.missed} walkouts).`;
+        const prefix = report.isNearWin ? "Reason (Near win): " : "Reason: ";
+        summaryReason.textContent = prefix + report.failedReasons.join(" · ");
         summaryReason.classList.add("loss");
       }
-      summaryNote.textContent = "Watch the moving pass cart and steam shutter so you never miss a serve window. Press Retry or R.";
+      summaryNote.textContent = "Level 2 requires: 6/6 orders, 50%+ satisfaction, $20+ net profit, and time left. Press Retry or R.";
       audio.angryLeave();
     }
 
@@ -1165,6 +1211,9 @@
   }
 
   function finishLevel1(won, reasonCode = won ? "goal_reached" : "satisfaction_depleted") {
+    if (state.resultLocked || mode === "gameover") return;
+    state.resultLocked = true;
+    state.resultCount += 1;
     mode = "gameover";
     state.levelWon = won;
     state.endedEarly = !won;
@@ -1229,6 +1278,9 @@
   }
 
   function finishShift(endedEarly) {
+    if (state.resultLocked || mode === "gameover") return;
+    state.resultLocked = true;
+    state.resultCount += 1;
     mode = "gameover";
     state.endedEarly = endedEarly;
     state.finishReason = endedEarly ? "satisfaction_depleted" : "shift_complete";
@@ -1568,23 +1620,24 @@
       state.playerAttempt.trayAgeSeconds = 0;
     }
 
-    if (state.hazardsActive) {
+    if (state.hazardsActive && !state.resultLocked) {
       if (state.level === 1 && state.served >= state.levelTarget) {
         finishLevel1(true, "goal_reached");
         return;
       }
       if (state.level === 2 && state.served >= state.levelTarget) {
-        finishLevel2(true, "goal_reached");
+        const report = evaluateFinalVictory();
+        finishLevel2(report.won, report.won ? "all_criteria_met" : "criteria_missed", report);
         return;
       }
       if (state.satisfaction <= 0) {
         if (state.level === 1) finishLevel1(false, "satisfaction_depleted");
-        else if (state.level === 2) finishLevel2(false, "satisfaction_depleted");
+        else if (state.level === 2) finishLevel2(false, "satisfaction_depleted", evaluateFinalVictory());
         else finishShift(true);
         return;
       }
       if (state.levelCfg && state.levelCfg.usesCountdown && state.timeLeft <= 0) {
-        if (state.level === 2) finishLevel2(false, "time_up");
+        if (state.level === 2) finishLevel2(false, "time_up", evaluateFinalVictory());
         else finishShift(false);
       }
     }
