@@ -18,6 +18,12 @@
     checkStepPosition
   } = CafeObjects;
 
+  const CafeLevels = window.CafeLevels;
+  if (!CafeLevels) {
+    throw new Error("Morning Pour requires levels.js to load before game.js");
+  }
+  const { getLevelConfig, createLevelBlockers, resetLevelBlockers, isXOverlapping } = CafeLevels;
+
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
   const stageArea = document.getElementById("stage-area");
@@ -27,6 +33,7 @@
   const level1Btn = document.getElementById("level1-btn");
   const skipShiftBtn = document.getElementById("skip-shift-btn");
   const beginShiftBtn = document.getElementById("begin-shift-btn");
+  const jumpLevel2Btn = document.getElementById("jump-level2-btn");
   const practiceAgainBtn = document.getElementById("practice-again-btn");
   const shiftBarBtn = document.getElementById("shift-bar-btn");
   const resumeBtn = document.getElementById("resume-btn");
@@ -198,31 +205,34 @@
 
   const state = createFreshState(false);
 
-  function createFreshState(isTraining, level = isTraining ? 0 : 2) {
-    const objects = createInteractiveRegistry(isTraining);
+  function createFreshState(isTraining, level = isTraining ? 0 : 3) {
+    const cfg = getLevelConfig(level);
+    const objects = createInteractiveRegistry(cfg.isTraining);
     return {
       objects,
-      level, // 0: Training, 1: Level 1 (tutorial constraints only), 2: Full Shift
-      levelTarget: level === 1 ? LEVEL1_TARGET : 0,
-      allowedStations: level === 1 ? [...LEVEL1_STATIONS] : [...INGREDIENT_ORDER],
-      maxSeats: level === 1 ? LEVEL1_MAX_SLOTS : MAX_SLOTS,
+      level: cfg.id,
+      levelCfg: cfg,
+      levelTarget: cfg.targetOrders,
+      allowedStations: [...cfg.allowedStations],
+      maxSeats: cfg.maxSeats,
+      blockers: createLevelBlockers(cfg.id),
+      blockerWarningTimer: 0,
       pausedFromMode: null,
-      // Player attempt is strictly separate from immutable customer.expectedOrder
       playerAttempt: {
         items: [],
-        pendingInput: null, // Processed inside existing update(dt) loop
-        lastCheck: null, // { index, expected, actual, ok, timer }
+        pendingInput: null,
+        lastCheck: null,
         wrongEntries: 0,
         lastAction: null,
         lastSource: null
       },
-      isTraining,
-      hazardsActive: !isTraining,
-      trainingStep: 0, // 0: Espresso, 1: Serve, 2: Latte, 3: Restock Beans
-      firstHintActive: isTraining,
+      isTraining: cfg.isTraining,
+      hazardsActive: cfg.hazardsActive,
+      trainingStep: 0,
+      firstHintActive: cfg.isTraining,
       firstHintCleared: false,
       elapsed: 0,
-      timeLeft: level === 1 ? LEVEL1_DURATION : SHIFT_DURATION,
+      timeLeft: cfg.usesCountdown ? cfg.duration : SHIFT_DURATION,
       revenue: 0,
       restockSpent: 0,
       satisfaction: 100,
@@ -251,6 +261,25 @@
       finishReason: "",
       frozenHudSnapshot: null
     };
+  }
+
+  function getCustomerBlocker(slotIndex) {
+    if (!state.levelCfg || !state.levelCfg.movingBlockers) return null;
+    const custObj = getCustomerObj(slotIndex);
+    const cx = custObj.meta.centerX;
+    for (const b of state.blockers) {
+      if (b.kind === "passCart" && isXOverlapping(b.x, b.w, cx - 41, 82)) return b;
+    }
+    return null;
+  }
+
+  function getStationBlocker(key) {
+    if (!state.levelCfg || !state.levelCfg.movingBlockers) return null;
+    const st = getStation(key);
+    for (const b of state.blockers) {
+      if (b.kind === "shutter" && isXOverlapping(b.x, b.w, st.position.x + 18, st.shape.w - 36)) return b;
+    }
+    return null;
   }
 
   function buildHudSnapshot() {
@@ -294,8 +323,27 @@
         satisfaction: Math.max(0, Math.min(100, state.satisfaction))
       };
     }
+    if (state.level === 2) {
+      return {
+        level: 2,
+        frozen: Boolean(state.frozenHudSnapshot),
+        label: "LVL 2",
+        progressText: `${state.served}/${state.levelTarget}`,
+        progressRatio: state.levelTarget > 0 ? Math.min(1, state.served / state.levelTarget) : 0,
+        elapsedSec: state.elapsed,
+        timeLeftSec: state.timeLeft,
+        usesCountdown: true,
+        netProfit: net,
+        revenue: state.revenue,
+        served: state.served,
+        missed: state.missed,
+        errors: state.playerAttempt.wrongEntries,
+        combo: state.combo,
+        satisfaction: Math.max(0, Math.min(100, state.satisfaction))
+      };
+    }
     return {
-      level: 2,
+      level: 3,
       frozen: Boolean(state.frozenHudSnapshot),
       label: getShiftPhase(state.elapsed).toUpperCase(),
       progressText: `${state.served}`,
@@ -374,7 +422,7 @@
   }
 
   function isActiveInteractionMode() {
-    return mode === "training" || mode === "level1" || mode === "playing";
+    return mode === "training" || mode === "level1" || mode === "level2" || mode === "playing";
   }
 
   // Recomputes every interactive object's idle / selected / completed state consistently
@@ -533,6 +581,7 @@
   function getShiftPhase(elapsed) {
     if (!state.hazardsActive) return "Training";
     if (state.level === 1) return `Lvl 1 · ${state.served}/${state.levelTarget}`;
+    if (state.level === 2) return `Lvl 2 · ${state.served}/${state.levelTarget}`;
     if (elapsed < 30) return "Opening";
     if (elapsed < 65) return "Morning Rush";
     if (elapsed < 98) return "Peak Hour";
@@ -540,8 +589,9 @@
   }
 
   function getAvailableRecipes(elapsed) {
-    if (!state.hazardsActive || state.level === 1) {
-      return RECIPES.filter((r) => r.trainingAllowed);
+    const cfg = state.levelCfg || getLevelConfig(state.level);
+    if (!state.hazardsActive || state.level === 1 || state.level === 2) {
+      return RECIPES.filter((r) => cfg.allowedRecipes.includes(r.id));
     }
     return RECIPES.filter((r) => elapsed >= r.unlockAt);
   }
@@ -610,8 +660,9 @@
       recipe = weighted[Math.floor(Math.random() * weighted.length)];
     }
 
+    const cfg = state.levelCfg || getLevelConfig(state.level);
     const rushScale = state.hazardsActive
-      ? Math.max(0.76, 1 - (state.elapsed / SHIFT_DURATION) * 0.22)
+      ? Math.max(0.68, cfg.patienceScale - (state.elapsed / Math.max(SHIFT_DURATION, cfg.duration || SHIFT_DURATION)) * 0.14)
       : 1;
     const maxPatience = Math.round(recipe.basePatience * rushScale);
 
@@ -686,10 +737,18 @@
       return;
     }
 
-    // Queue input so positional check runs inside existing update(dt)
-    if (state.level === 0 || state.level === 1) {
+    if (state.levelCfg && state.levelCfg.positionalCheck) {
       if (state.playerAttempt.pendingInput) return;
       state.playerAttempt.pendingInput = { key, source };
+      return;
+    }
+
+    const blocker = getStationBlocker(key);
+    if (blocker) {
+      st.shake = 0.26;
+      state.blockerWarningTimer = 0.45;
+      audio.error();
+      spawnFloatingText(cx, cy - 8, "Shutter passing! Wait", "#B45309", 13);
       return;
     }
 
@@ -697,7 +756,7 @@
     st.actionMode = "brewing";
     st.state = "selected";
     st.progress = 0;
-    st.duration = meta.prepTime;
+    st.duration = meta.prepTime * (state.levelCfg ? state.levelCfg.prepTimeScale : 1);
     st.pulse = 1;
     audio.stationStart(key);
     spawnSteam(cx - 56, cy + 20, 2, 0.44);
@@ -731,7 +790,7 @@
       return;
     }
 
-    const cost = state.isTraining ? 0 : state.level === 1 ? LEVEL1_RESTOCK_COST : meta.restockCost;
+    const cost = state.isTraining ? 0 : state.levelCfg ? state.levelCfg.restockCost : meta.restockCost;
     state.restockSpent += cost;
     st.actionMode = "restocking";
     st.state = "selected";
@@ -773,8 +832,16 @@
     const jar = state.objects.tipJar;
     const cx = custObj.meta.centerX;
     if (!cust || cust.served || custObj.state === "completed") return;
-    // Hard double-credit guard per unique orderId
     if (state.creditedOrderIds.has(cust.orderId)) return;
+
+    const passBlocker = getCustomerBlocker(slotIndex);
+    if (passBlocker) {
+      cust.shake = 0.24;
+      state.blockerWarningTimer = 0.45;
+      audio.error();
+      spawnFloatingText(cx, 128, "Cart passing! Wait", "#B45309", 13.5);
+      return;
+    }
 
     const attempt = state.playerAttempt.items;
     if (attempt.length === 0) {
@@ -859,8 +926,8 @@
     }
 
     const remainingOccupied = state.customers.filter(Boolean).length;
-    if (state.level === 1 && state.served < state.levelTarget && remainingOccupied === 0) {
-      state.spawnTimer = Math.min(state.spawnTimer, 0.65);
+    if ((state.level === 1 || state.level === 2) && state.served < state.levelTarget && remainingOccupied === 0) {
+      state.spawnTimer = Math.min(state.spawnTimer, state.level === 2 ? 0.5 : 0.65);
     } else {
       state.spawnTimer = Math.min(state.spawnTimer, 1.35);
     }
@@ -868,10 +935,25 @@
     state.screenFlashColor = "rgba(255, 240, 195, 0.22)";
   }
 
-  function resetPlayfield(isTraining, level = isTraining ? 0 : 2) {
+  function clearTransientState() {
+    clearHeldInput();
+    state.playerAttempt.pendingInput = null;
+    state.playerAttempt.lastCheck = null;
+    state.playerAttempt.items = [];
+    state.playerAttempt.wrongEntries = 0;
+    state.creditedOrderIds.clear();
+    state.particles = [];
+    state.floatingTexts = [];
+    state.screenFlash = 0;
+    state.blockerWarningTimer = 0;
+    state.frozenHudSnapshot = null;
+    resetLevelBlockers(state.blockers);
+  }
+
+  function resetPlayfield(isTraining, level = isTraining ? 0 : 3) {
     Object.assign(state, createFreshState(isTraining, level));
     resetRegistry(state.objects);
-    clearHeldInput();
+    clearTransientState();
     syncObjectStates();
   }
 
@@ -882,13 +964,11 @@
     trainingDoneOverlay.hidden = true;
     pauseOverlay.hidden = true;
     gameoverOverlay.hidden = true;
-
     shiftBarBtn.hidden = false;
-    shiftBarBtn.innerHTML = '<span>▶</span><span class="btn-label">Start Level 1</span>';
+    shiftBarBtn.innerHTML = '<span>▶</span><span class="btn-label">Next: Level 1</span>';
     pauseBtn.disabled = true;
     retryBarBtn.disabled = false;
     pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
-
     state.customers[0] = makeCustomer(0, "espresso");
     getCustomerObj(0).occupied = true;
     syncObjectStates();
@@ -904,12 +984,10 @@
     trainingDoneOverlay.hidden = true;
     pauseOverlay.hidden = true;
     gameoverOverlay.hidden = true;
-
     shiftBarBtn.hidden = true;
     pauseBtn.disabled = false;
     retryBarBtn.disabled = false;
     pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
-
     spawnCustomerIfSpace();
     state.spawnTimer = 4.2;
     syncObjectStates();
@@ -918,19 +996,37 @@
     startBtn.blur();
   }
 
-  function startShift() {
+  function startLevel2() {
     resetPlayfield(false, 2);
+    mode = "level2";
+    titleOverlay.hidden = true;
+    trainingDoneOverlay.hidden = true;
+    pauseOverlay.hidden = true;
+    gameoverOverlay.hidden = true;
+    shiftBarBtn.hidden = true;
+    pauseBtn.disabled = false;
+    retryBarBtn.disabled = false;
+    pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
+    spawnCustomerIfSpace();
+    spawnCustomerIfSpace();
+    state.spawnTimer = 2.8;
+    syncObjectStates();
+    syncInstructionsBar();
+    audio.startBell();
+    startBtn.blur();
+  }
+
+  function startShift() {
+    resetPlayfield(false, 3);
     mode = "playing";
     titleOverlay.hidden = true;
     trainingDoneOverlay.hidden = true;
     pauseOverlay.hidden = true;
     gameoverOverlay.hidden = true;
-
     shiftBarBtn.hidden = true;
     pauseBtn.disabled = false;
     retryBarBtn.disabled = false;
     pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
-
     spawnCustomerIfSpace();
     state.spawnTimer = 1.6;
     syncObjectStates();
@@ -940,13 +1036,10 @@
   }
 
   function retryCurrentMode() {
-    if (mode === "training" || mode === "training_done") {
-      startTraining();
-    } else if (mode === "level1" || (mode === "gameover" && state.level === 1)) {
-      startLevel1();
-    } else {
-      startShift();
-    }
+    if (mode === "training" || mode === "training_done") startTraining();
+    else if (mode === "level1" || (mode === "gameover" && state.level === 1)) startLevel1();
+    else if (mode === "level2" || (mode === "gameover" && state.level === 2)) startLevel2();
+    else startShift();
   }
 
   function completeTraining() {
@@ -960,7 +1053,7 @@
   }
 
   function togglePause() {
-    if (mode === "playing" || mode === "level1") {
+    if (mode === "playing" || mode === "level1" || mode === "level2") {
       state.pausedFromMode = mode;
       mode = "paused";
       pauseOverlay.hidden = false;
@@ -973,7 +1066,7 @@
     }
   }
 
-  function finishLevel1(won, reasonCode = won ? "goal_reached" : "satisfaction_depleted") {
+  function finishLevel2(won, reasonCode) {
     mode = "gameover";
     state.levelWon = won;
     state.endedEarly = !won;
@@ -983,6 +1076,71 @@
     retryBarBtn.disabled = false;
     shiftBarBtn.hidden = false;
     shiftBarBtn.innerHTML = '<span>▶</span><span class="btn-label">Full Shift</span>';
+    pauseOverlay.hidden = true;
+    pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
+
+    const netProfit = state.revenue - state.restockSpent;
+    const satRounded = Math.round(state.satisfaction);
+    let stars = 1;
+    if (won) {
+      if (satRounded >= 80 && state.missed === 0) stars = 5;
+      else if (satRounded >= 65) stars = 4;
+      else if (satRounded >= 45) stars = 3;
+      else stars = 2;
+    }
+
+    summaryStars.textContent = "★".repeat(stars) + "☆".repeat(5 - stars);
+    statProfit.textContent = `${netProfit < 0 ? "-" : ""}$${Math.abs(netProfit)}`;
+    statRevenue.textContent = `$${state.revenue}`;
+    statOrders.textContent = `${state.served} / ${state.levelTarget}`;
+    statSatisfaction.textContent = `${satRounded}%`;
+    statRestock.textContent = `$${state.restockSpent}`;
+    statCombo.textContent = `x${state.bestCombo}`;
+
+    restartBtn.textContent = "Retry Level 2 (R)";
+    if (summaryNextBtn) {
+      summaryNextBtn.textContent = "Next: Full Shift";
+      summaryNextBtn.hidden = !won;
+    }
+
+    if (won) {
+      summaryBadge.textContent = "Level 2 Complete";
+      summaryBadge.classList.remove("warn");
+      summaryTitle.textContent = "Rush Pass Cleared!";
+      if (summaryReason) {
+        summaryReason.textContent = `Reason: Served all ${state.levelTarget} orders past moving blockers with ${satRounded}% satisfaction.`;
+        summaryReason.classList.remove("loss");
+      }
+      summaryNote.textContent = "Great timing around the pass cart and steam shutter! Try the 02:00 Full Shift next.";
+      audio.finish();
+    } else {
+      summaryBadge.textContent = "Level 2 Failed";
+      summaryBadge.classList.add("warn");
+      summaryTitle.textContent = reasonCode === "time_up" ? "Rush Clock Expired!" : "Satisfaction Ran Dry!";
+      if (summaryReason) {
+        summaryReason.textContent =
+          reasonCode === "time_up"
+            ? `Reason: Time ran out with ${state.served}/${state.levelTarget} orders served.`
+            : `Reason: Customer satisfaction hit 0% (${state.missed} walkouts).`;
+        summaryReason.classList.add("loss");
+      }
+      summaryNote.textContent = "Watch the moving pass cart and steam shutter so you never miss a serve window. Press Retry or R.";
+      audio.angryLeave();
+    }
+
+    gameoverOverlay.hidden = false;
+  }
+
+  function finishLevel1(won, reasonCode = won ? "goal_reached" : "satisfaction_depleted") {
+    mode = "gameover";
+    state.levelWon = won;
+    state.endedEarly = !won;
+    state.finishReason = reasonCode;
+    freezeHudReadout();
+    pauseBtn.disabled = true;
+    retryBarBtn.disabled = false;
+    shiftBarBtn.hidden = false;
+    shiftBarBtn.innerHTML = '<span>▶</span><span class="btn-label">Next: Level 2</span>';
     pauseOverlay.hidden = true;
     pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
 
@@ -1005,7 +1163,10 @@
     statCombo.textContent = `${state.playerAttempt.wrongEntries} err`;
 
     restartBtn.textContent = "Retry Level 1 (R)";
-    if (summaryNextBtn) summaryNextBtn.hidden = !won;
+    if (summaryNextBtn) {
+      summaryNextBtn.textContent = "Next: Level 2";
+      summaryNextBtn.hidden = !won;
+    }
 
     if (won) {
       summaryBadge.textContent = "Level 1 Complete";
@@ -1118,8 +1279,24 @@
 
     if (state.hazardsActive) {
       state.elapsed += dt;
-      if (state.level === 2) {
-        state.timeLeft = Math.max(0, SHIFT_DURATION - state.elapsed);
+      if (state.levelCfg && state.levelCfg.usesCountdown) {
+        state.timeLeft = Math.max(0, state.levelCfg.duration - state.elapsed);
+      }
+    }
+
+    if (state.blockerWarningTimer > 0) {
+      state.blockerWarningTimer = Math.max(0, state.blockerWarningTimer - dt);
+    }
+    if (state.levelCfg && state.levelCfg.movingBlockers) {
+      for (const b of state.blockers) {
+        b.x += b.vx * dt;
+        if (b.x <= b.minX) {
+          b.x = b.minX;
+          b.vx = Math.abs(b.vx);
+        } else if (b.x >= b.maxX) {
+          b.x = b.maxX;
+          b.vx = -Math.abs(b.vx);
+        }
       }
     }
 
@@ -1257,11 +1434,14 @@
       const occupied = state.customers.filter(Boolean).length;
       if (state.spawnTimer <= 0 && occupied < state.maxSeats) {
         spawnCustomerIfSpace();
+        const cfg = state.levelCfg || getLevelConfig(state.level);
         const baseInterval = state.level === 1
           ? 5.0
+          : state.level === 2
+          ? cfg.spawnIntervalBase
           : Math.max(3.3, 6.2 - (state.elapsed / SHIFT_DURATION) * 2.6);
-        const jitter = (Math.random() - 0.5) * 1.4;
-        state.spawnTimer = Math.max(2.2, baseInterval + jitter);
+        const jitter = (Math.random() - 0.5) * (state.level === 2 ? 0.9 : 1.4);
+        state.spawnTimer = Math.max(2.0, baseInterval + jitter);
       }
     }
 
@@ -1312,14 +1492,19 @@
         finishLevel1(true, "goal_reached");
         return;
       }
+      if (state.level === 2 && state.served >= state.levelTarget) {
+        finishLevel2(true, "goal_reached");
+        return;
+      }
       if (state.satisfaction <= 0) {
         if (state.level === 1) finishLevel1(false, "satisfaction_depleted");
+        else if (state.level === 2) finishLevel2(false, "satisfaction_depleted");
         else finishShift(true);
         return;
       }
-      // Countdown end only applies to Full Shift (level 2), not Level 1
-      if (state.level === 2 && state.timeLeft <= 0) {
-        finishShift(false);
+      if (state.levelCfg && state.levelCfg.usesCountdown && state.timeLeft <= 0) {
+        if (state.level === 2) finishLevel2(false, "time_up");
+        else finishShift(false);
       }
     }
   }
@@ -1398,9 +1583,10 @@
   }
 
   function drawBackground() {
+    const isRushLayout = state.level === 2;
     const wallGrad = ctx.createLinearGradient(0, 48, 0, 272);
-    wallGrad.addColorStop(0, "#EFE6DA");
-    wallGrad.addColorStop(1, "#E3D6C6");
+    wallGrad.addColorStop(0, isRushLayout ? "#EBD8C2" : "#EFE6DA");
+    wallGrad.addColorStop(1, isRushLayout ? "#DEC5A7" : "#E3D6C6");
     ctx.fillStyle = wallGrad;
     ctx.fillRect(0, 48, W, 224);
 
@@ -1497,16 +1683,16 @@
     ctx.fill();
     fillRoundRect(605, 123, 22, 15, 3, "#CCA58C");
 
-    fillRoundRect(738, 72, 166, 94, 8, "#6E7B73", "#BDA994", 3);
-    ctx.fillStyle = "rgba(248, 242, 232, 0.62)";
+    fillRoundRect(738, 72, 166, 94, 8, isRushLayout ? "#5B4A3D" : "#6E7B73", isRushLayout ? "#D49E48" : "#BDA994", 3);
+    ctx.fillStyle = isRushLayout ? "rgba(255, 226, 152, 0.85)" : "rgba(248, 242, 232, 0.62)";
     ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("CAFE ROASTERY", 821, 95);
+    ctx.fillText(isRushLayout ? "LEVEL 2 · RUSH" : "CAFE ROASTERY", 821, 95);
     ctx.font = "9.5px 'Trebuchet MS', sans-serif";
     ctx.fillStyle = "rgba(248, 242, 232, 0.48)";
-    ctx.fillText("Small-Batch Beans", 821, 115);
-    ctx.fillText("Steamed Milk", 821, 131);
-    ctx.fillText("Fresh Croissants", 821, 147);
+    ctx.fillText(isRushLayout ? "Watch Pass Cart!" : "Small-Batch Beans", 821, 115);
+    ctx.fillText(isRushLayout ? "Watch Steam Hood!" : "Steamed Milk", 821, 131);
+    ctx.fillText(isRushLayout ? "6 Orders · 01:15" : "Fresh Croissants", 821, 147);
 
     for (const lx of [266, 480, 694]) {
       ctx.strokeStyle = "rgba(128, 108, 90, 0.45)";
@@ -2159,6 +2345,8 @@
       else if (state.trainingStep === 3) statusMsg = "Click Restock on Beans [Q]";
     } else if (state.level === 1) {
       statusMsg = `Win: 4 orders · Fail: 0% sat`;
+    } else if (state.level === 2) {
+      statusMsg = state.blockerWarningTimer > 0 ? "Blocked! Wait a beat" : "6 orders · Watch carts!";
     }
     ctx.fillText(statusMsg, STATUS_CARD.x + 12, STATUS_CARD.y + 37);
   }
@@ -2396,6 +2584,26 @@
       ctx.fillStyle = "#DDF8DC";
       ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
       ctx.fillText(hud.progressText, 226, 33);
+    } else if (hud.level === 2) {
+      const urgent = hud.timeLeftSec <= 18;
+      fillRoundRect(14, 7, 224, 34, 9, hud.frozen ? "#2D4F35" : urgent ? "#6E231F" : "#4E2F1B", hud.frozen ? "#A8F0AE" : urgent ? "#E5655B" : "#E0A23A", hud.frozen ? 2.2 : 1.8);
+      ctx.textAlign = "left";
+      ctx.fillStyle = hud.frozen ? "#D7F6D5" : urgent ? "#FFC5BF" : "#F5D082";
+      ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
+      ctx.fillText(hud.frozen ? "LVL 2 · DONE" : "LVL 2 GOAL", 26, 20);
+      ctx.textAlign = "right";
+      ctx.fillStyle = urgent ? "#FFD1CC" : "#FFF6E3";
+      ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
+      ctx.fillText(`⏱ ${formatClock(hud.timeLeftSec)}`, 226, 20);
+
+      fillRoundRect(26, 25, 162, 9, 4.5, "#281A10");
+      if (hud.progressRatio > 0) {
+        fillRoundRect(26, 25, Math.max(8, 162 * hud.progressRatio), 9, 4.5, "#E0A23A");
+      }
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#FFF1CF";
+      ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
+      ctx.fillText(hud.progressText, 226, 33);
     } else {
       const urgent = hud.timeLeftSec <= 20;
       fillRoundRect(14, 7, 186, 34, 9, urgent ? "#6E231F" : "#4E3220", hud.frozen ? "#A8F0AE" : urgent ? "#E5655B" : "#7D5636", hud.frozen ? 2 : 1.5);
@@ -2408,13 +2616,13 @@
       ctx.fillText(hud.frozen ? "DONE" : hud.label, 108, 28.5);
     }
 
-    const scoreX = hud.level === 1 ? 248 : hud.level === 0 ? 230 : 210;
-    const scoreW = hud.level === 1 ? 174 : 184;
+    const scoreX = hud.level === 1 || hud.level === 2 ? 248 : hud.level === 0 ? 230 : 210;
+    const scoreW = hud.level === 1 || hud.level === 2 ? 174 : 184;
     fillRoundRect(scoreX, 7, scoreW, 34, 9, "#4A2F1E", "#7D5636", 1.5);
     ctx.textAlign = "left";
     ctx.fillStyle = "#D9B98A";
     ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
-    ctx.fillText(hud.level === 1 ? "SCORE / PROFIT" : "PROFIT", scoreX + 11, 19);
+    ctx.fillText(hud.level === 1 || hud.level === 2 ? "SCORE / PROFIT" : "PROFIT", scoreX + 11, 19);
     ctx.fillStyle = hud.netProfit < 0 ? "#F29189" : "#9AE29E";
     ctx.font = "bold 16px 'Trebuchet MS', sans-serif";
     ctx.fillText(`${hud.netProfit < 0 ? "-" : ""}$${Math.abs(hud.netProfit)}`, scoreX + 11, 36);
@@ -2440,7 +2648,7 @@
       servedX + 54,
       28.5
     );
-    if (hud.level === 2 && hud.combo >= 2) {
+    if ((hud.level === 2 || hud.level === 3) && hud.combo >= 2) {
       fillRoundRect(servedX + 130, 13, 56, 22, 6, "#D48C22");
       ctx.fillStyle = "#FFFDF7";
       ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
@@ -2479,10 +2687,11 @@
 
     for (let i = 0; i < RECIPES.length; i += 1) {
       const r = RECIPES[i];
+      const cfg = state.levelCfg || getLevelConfig(state.level);
       const unlocked = !state.hazardsActive
         ? mode === "title" || r.trainingAllowed
-        : state.level === 1
-        ? r.trainingAllowed
+        : state.level === 1 || state.level === 2
+        ? cfg.allowedRecipes.includes(r.id)
         : state.elapsed >= r.unlockAt;
       const rx = startX + i * (cardW + gap);
 
@@ -2495,7 +2704,7 @@
 
       ctx.textAlign = "right";
       ctx.fillStyle = unlocked ? "#9DE0A0" : "#6E5846";
-      ctx.fillText(unlocked ? `$${r.price}` : state.level === 2 ? `${r.unlockAt}s` : "Later", rx + cardW - 7, y + 15);
+      ctx.fillText(unlocked ? `$${r.price}` : state.level === 3 ? `${r.unlockAt}s` : "Later", rx + cardW - 7, y + 15);
 
       let dx = rx + 12;
       for (const ing of r.ingredients) {
@@ -2560,6 +2769,39 @@
     }
   }
 
+  function drawMovingBlockers() {
+    if (!state.levelCfg || !state.levelCfg.movingBlockers || !state.blockers.length) return;
+
+    ctx.fillStyle = "rgba(214, 166, 78, 0.35)";
+    ctx.fillRect(46, 267, 732, 4);
+    ctx.fillRect(30, 366, 900, 3);
+
+    for (const b of state.blockers) {
+      if (b.kind === "passCart") {
+        fillRoundRect(b.x + 2, b.y + 4, b.w, b.h, 8, "rgba(20, 10, 4, 0.38)");
+        fillRoundRect(b.x, b.y, b.w, b.h, 8, "#6E4323", "#F0B94A", 2.4);
+        fillRoundRect(b.x + 5, b.y + 6, b.w - 10, 8, 3, "#D9662B");
+        ctx.fillStyle = "#FFF5DF";
+        ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("PASS CART", b.x + b.w * 0.5, b.y + 27);
+        ctx.fillStyle = "#2E1C12";
+        ctx.beginPath();
+        ctx.arc(b.x + 16, b.y + b.h + 1, 5, 0, Math.PI * 2);
+        ctx.arc(b.x + b.w - 16, b.y + b.h + 1, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === "shutter") {
+        ctx.fillStyle = "rgba(224, 152, 42, 0.16)";
+        ctx.fillRect(b.x, b.y + b.h, b.w, 104);
+        fillRoundRect(b.x, b.y, b.w, b.h, 5, "#D97B29", "#3B2316", 1.8);
+        ctx.fillStyle = "#FFF9EC";
+        ctx.font = "bold 8.5px 'Trebuchet MS', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("STEAM HOOD", b.x + b.w * 0.5, b.y + 10);
+      }
+    }
+  }
+
   function render() {
     ctx.clearRect(0, 0, W, H);
     drawBackground();
@@ -2570,6 +2812,7 @@
 
     drawCounterAndPrepArea();
     drawStations();
+    drawMovingBlockers();
     drawFirstInteractionHint();
     drawTopHUD();
     drawBottomRecipeStrip();
@@ -2673,10 +2916,10 @@
         toggleMute();
         return true;
       case "PAUSE_TOGGLE":
-        if (mode === "playing" || mode === "level1" || mode === "paused") togglePause();
+        if (mode === "playing" || mode === "level1" || mode === "level2" || mode === "paused") togglePause();
         return true;
       case "RETRY":
-        if (mode === "training" || mode === "training_done" || mode === "level1" || mode === "playing" || mode === "paused" || mode === "gameover") {
+        if (mode === "training" || mode === "training_done" || mode === "level1" || mode === "level2" || mode === "playing" || mode === "paused" || mode === "gameover") {
           retryCurrentMode();
         }
         return true;
@@ -2823,13 +3066,23 @@
   if (level1Btn) level1Btn.addEventListener("click", startLevel1);
   skipShiftBtn.addEventListener("click", startShift);
   beginShiftBtn.addEventListener("click", startLevel1);
+  if (jumpLevel2Btn) jumpLevel2Btn.addEventListener("click", startLevel2);
   practiceAgainBtn.addEventListener("click", startTraining);
-  shiftBarBtn.addEventListener("click", () => (mode === "training" || mode === "training_done" ? startLevel1() : startShift()));
+  shiftBarBtn.addEventListener("click", () => {
+    if (mode === "training" || mode === "training_done") startLevel1();
+    else if (state.level === 1 && state.levelWon) startLevel2();
+    else startShift();
+  });
   resumeBtn.addEventListener("click", togglePause);
   pauseBtn.addEventListener("click", togglePause);
   pauseRestartBtn.addEventListener("click", retryCurrentMode);
   restartBtn.addEventListener("click", retryCurrentMode);
-  if (summaryNextBtn) summaryNextBtn.addEventListener("click", startShift);
+  if (summaryNextBtn) {
+    summaryNextBtn.addEventListener("click", () => {
+      if (state.level === 1) startLevel2();
+      else startShift();
+    });
+  }
   retryBarBtn.addEventListener("click", retryCurrentMode);
   muteBtn.addEventListener("click", toggleMute);
 

@@ -1,0 +1,161 @@
+(() => {
+  "use strict";
+
+  /**
+   * Per-level configuration for Morning Pour (960 x 540 logical playfield).
+   * Keeps Training, Level 1 (original setup), Level 2 (escalated with moving blockers
+   * and tighter timing), and Full Shift cleanly separated.
+   */
+
+  function cloneBlockerList(list) {
+    return list.map((b) => ({
+      ...b,
+      resetValue: { x: b.x, y: b.y, vx: b.vx }
+    }));
+  }
+
+  const LEVEL_CONFIGS = Object.freeze({
+    0: Object.freeze({
+      id: 0,
+      name: "Training",
+      shortLabel: "TRAINING",
+      isTraining: true,
+      hazardsActive: false,
+      usesCountdown: false,
+      duration: 0,
+      targetOrders: 3,
+      allowedStations: Object.freeze(["beans", "milk"]),
+      allowedRecipes: Object.freeze(["espresso", "latte"]),
+      maxSeats: 2,
+      restockCost: 0,
+      patienceScale: 1.0,
+      prepTimeScale: 1.0,
+      spawnIntervalBase: 5.0,
+      positionalCheck: true,
+      movingBlockers: false,
+      blockers: Object.freeze([])
+    }),
+
+    // Level 1 retains its exact original setup (Beans + Milk, Espresso + Latte, 2 seats, elapsed timer, no blockers)
+    1: Object.freeze({
+      id: 1,
+      name: "Level 1 · Morning Bar",
+      shortLabel: "LVL 1",
+      isTraining: false,
+      hazardsActive: true,
+      usesCountdown: false,
+      duration: 0,
+      targetOrders: 4,
+      allowedStations: Object.freeze(["beans", "milk"]),
+      allowedRecipes: Object.freeze(["espresso", "latte"]),
+      maxSeats: 2,
+      restockCost: 4,
+      patienceScale: 1.0,
+      prepTimeScale: 1.0,
+      spawnIntervalBase: 5.0,
+      positionalCheck: true,
+      movingBlockers: false,
+      blockers: Object.freeze([])
+    }),
+
+    // Level 2 escalates with all 4 stations, 3 seats, tighter timing/countdown, and 2 moving blockers
+    2: Object.freeze({
+      id: 2,
+      name: "Level 2 · Rush Pass",
+      shortLabel: "LVL 2",
+      isTraining: false,
+      hazardsActive: true,
+      usesCountdown: true,
+      duration: 75,
+      targetOrders: 6,
+      allowedStations: Object.freeze(["beans", "milk", "syrup", "pastry"]),
+      allowedRecipes: Object.freeze(["espresso", "latte", "croissant", "vanilla", "caramel", "combo"]),
+      maxSeats: 3,
+      restockCost: 6,
+      patienceScale: 0.78,
+      prepTimeScale: 0.9,
+      spawnIntervalBase: 3.4,
+      positionalCheck: false, // Full-shift rush accepts any order of ingredients on tray
+      movingBlockers: true,
+      blockers: Object.freeze([
+        Object.freeze({
+          id: "pass-cart",
+          kind: "passCart",
+          label: "CART",
+          x: 240,
+          y: 234,
+          w: 78,
+          h: 36,
+          minX: 46,
+          maxX: 700,
+          vx: 118
+        }),
+        Object.freeze({
+          id: "station-shutter",
+          kind: "shutter",
+          label: "STEAM",
+          x: 520,
+          y: 362,
+          w: 88,
+          h: 14,
+          minX: 30,
+          maxX: 842,
+          vx: -142
+        })
+      ])
+    }),
+
+    // Full Shift (classic 2:00 morning rush, all 4 seats & all 7 recipes)
+    3: Object.freeze({
+      id: 3,
+      name: "Full Shift",
+      shortLabel: "SHIFT",
+      isTraining: false,
+      hazardsActive: true,
+      usesCountdown: true,
+      duration: 120,
+      targetOrders: 0,
+      allowedStations: Object.freeze(["beans", "milk", "syrup", "pastry"]),
+      allowedRecipes: Object.freeze(["espresso", "latte", "croissant", "vanilla", "caramel", "combo", "signature"]),
+      maxSeats: 4,
+      restockCost: 6,
+      patienceScale: 0.92,
+      prepTimeScale: 1.0,
+      spawnIntervalBase: 5.2,
+      positionalCheck: false,
+      movingBlockers: false,
+      blockers: Object.freeze([])
+    })
+  });
+
+  function getLevelConfig(levelId) {
+    return LEVEL_CONFIGS[levelId] || LEVEL_CONFIGS[1];
+  }
+
+  function createLevelBlockers(levelId) {
+    const cfg = getLevelConfig(levelId);
+    if (!cfg.movingBlockers || !cfg.blockers.length) return [];
+    return cloneBlockerList(cfg.blockers);
+  }
+
+  function resetLevelBlockers(blockers) {
+    if (!Array.isArray(blockers)) return;
+    for (const b of blockers) {
+      b.x = b.resetValue.x;
+      b.y = b.resetValue.y;
+      b.vx = b.resetValue.vx;
+    }
+  }
+
+  function isXOverlapping(ax, aw, bx, bw) {
+    return ax < bx + bw && ax + aw > bx;
+  }
+
+  window.CafeLevels = {
+    LEVEL_CONFIGS,
+    getLevelConfig,
+    createLevelBlockers,
+    resetLevelBlockers,
+    isXOverlapping
+  };
+})();
