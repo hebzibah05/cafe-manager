@@ -1,6 +1,20 @@
 (() => {
   "use strict";
 
+  const CafeObjects = window.CafeObjects;
+  if (!CafeObjects) {
+    throw new Error("Morning Pour requires objects.js to load before game.js");
+  }
+
+  const {
+    INGREDIENT_META,
+    INGREDIENT_ORDER,
+    createInteractiveRegistry,
+    resetRegistry,
+    hitTest,
+    getStatePalette
+  } = CafeObjects;
+
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
   const stageArea = document.getElementById("stage-area");
@@ -41,69 +55,8 @@
   const W = 960;
   const H = 540;
   const ASPECT = W / H;
-  const SHIFT_DURATION = 120; // 2-minute live morning shift
+  const SHIFT_DURATION = 120;
   const MAX_SLOTS = 4;
-
-  const INGREDIENT_META = {
-    beans: {
-      key: "beans",
-      label: "Beans",
-      short: "B",
-      color: "#4A2916",
-      accent: "#8A522C",
-      maxStock: 10,
-      startStock: 8,
-      restockCost: 6,
-      prepTime: 1.0,
-      restockTime: 1.05,
-      stationKey: "1",
-      restockKey: "Q"
-    },
-    milk: {
-      key: "milk",
-      label: "Milk",
-      short: "M",
-      color: "#F3EDE2",
-      accent: "#C8BDB0",
-      maxStock: 10,
-      startStock: 8,
-      restockCost: 6,
-      prepTime: 0.95,
-      restockTime: 1.05,
-      stationKey: "2",
-      restockKey: "W"
-    },
-    syrup: {
-      key: "syrup",
-      label: "Syrup",
-      short: "S",
-      color: "#E0952C",
-      accent: "#F7C466",
-      maxStock: 8,
-      startStock: 6,
-      restockCost: 6,
-      prepTime: 0.55,
-      restockTime: 0.95,
-      stationKey: "3",
-      restockKey: "E"
-    },
-    pastry: {
-      key: "pastry",
-      label: "Pastry",
-      short: "P",
-      color: "#CA7A32",
-      accent: "#E8A65E",
-      maxStock: 7,
-      startStock: 5,
-      restockCost: 7,
-      prepTime: 0.9,
-      restockTime: 1.15,
-      stationKey: "4",
-      restockKey: "T"
-    }
-  };
-
-  const INGREDIENT_ORDER = ["beans", "milk", "syrup", "pastry"];
 
   const RECIPES = [
     { id: "espresso", name: "Espresso", ingredients: ["beans"], price: 6, unlockAt: 0, basePatience: 22, trainingAllowed: true },
@@ -115,26 +68,8 @@
     { id: "signature", name: "House Set", ingredients: ["beans", "milk", "syrup", "pastry"], price: 19, unlockAt: 62, basePatience: 35, trainingAllowed: false }
   ];
 
-  // Native 960 x 540 playfield geometry (symmetric margins, zero overlap)
-  const CUSTOMER_SLOTS = [
-    { index: 0, x: 128, hitBox: { x: 40, y: 52, w: 176, h: 220 }, key: "A" },
-    { index: 1, x: 362, hitBox: { x: 274, y: 52, w: 176, h: 220 }, key: "S" },
-    { index: 2, x: 596, hitBox: { x: 508, y: 52, w: 176, h: 220 }, key: "D" },
-    { index: 3, x: 830, hitBox: { x: 742, y: 52, w: 176, h: 220 }, key: "F" }
-  ];
-
-  const STATIONS = [
-    { key: "beans", x: 18, y: 372, w: 222, h: 102, restock: { x: 130, y: 443, w: 100, h: 23 } },
-    { key: "milk", x: 252, y: 372, w: 222, h: 102, restock: { x: 364, y: 443, w: 100, h: 23 } },
-    { key: "syrup", x: 486, y: 372, w: 222, h: 102, restock: { x: 598, y: 443, w: 100, h: 23 } },
-    { key: "pastry", x: 720, y: 372, w: 222, h: 102, restock: { x: 832, y: 443, w: 100, h: 23 } }
-  ];
-
-  const TRAY_RECT = { x: 292, y: 282, w: 356, h: 74 };
-  const DUMP_BTN = { x: 662, y: 296, w: 58, h: 48 };
   const STATUS_CARD = { x: 736, y: 294, w: 206, h: 52 };
 
-  // Foreground character palettes (richer contrast against muted wall)
   const SKIN_TONES = ["#F3CEB0", "#E3B48D", "#D19468", "#B3744C", "#8A5638"];
   const HAIR_COLORS = ["#2B1B13", "#58341E", "#8F582D", "#BF8A47", "#34343E", "#752B23"];
   const SHIRT_COLORS = ["#3D7868", "#BE563F", "#3F6296", "#8E5B86", "#B3802E", "#4E6A42", "#874242"];
@@ -218,8 +153,7 @@
     }
   };
 
-  // Mode: "title" | "training" | "training_done" | "playing" | "paused" | "gameover"
-  let mode = "title";
+  let mode = "title"; // "title" | "training" | "training_done" | "playing" | "paused" | "gameover"
   let rafId = 0;
   let lastTimestamp = 0;
   let worldTime = 0;
@@ -229,26 +163,13 @@
   const state = createFreshState(false);
 
   function createFreshState(isTraining) {
-    const stock = {};
-    const stationState = {};
-    for (const key of INGREDIENT_ORDER) {
-      const m = INGREDIENT_META[key];
-      // Training starts Beans at 3 so the player naturally sees low stock after Espresso + Latte
-      stock[key] = isTraining && key === "beans" ? 3 : m.startStock;
-      stationState[key] = {
-        mode: "idle", // "idle" | "brewing" | "restocking"
-        progress: 0,
-        duration: 1,
-        pulse: 0,
-        shake: 0
-      };
-    }
-
+    const objects = createInteractiveRegistry(isTraining);
     return {
+      objects,
       isTraining,
-      hazardsActive: !isTraining, // Later hazards strictly inactive in training
-      trainingStep: 0, // 0: prep Espresso, 1: serve Espresso, 2: Latte, 3: restock Beans
-      firstHintActive: isTraining, // Short hint on first interaction, removed immediately after success
+      hazardsActive: !isTraining,
+      trainingStep: 0, // 0: Espresso, 1: Serve, 2: Latte, 3: Restock Beans
+      firstHintActive: isTraining,
       firstHintCleared: false,
       elapsed: 0,
       timeLeft: SHIFT_DURATION,
@@ -259,10 +180,6 @@
       missed: 0,
       combo: 0,
       bestCombo: 0,
-      tray: [],
-      trayShake: 0,
-      trayPop: 0,
-      tipJarBounce: 0,
       customers: [null, null, null, null],
       spawnTimer: 0.7,
       particles: [],
@@ -277,42 +194,140 @@
       })),
       screenFlash: 0,
       screenFlashColor: "rgba(255, 255, 255, 0)",
-      endedEarly: false,
-      stock,
-      stationState
+      endedEarly: false
     };
+  }
+
+  function getStation(key) {
+    return state.objects.byId[`station-${key}`];
+  }
+
+  function getRestockBtn(key) {
+    return state.objects.byId[`restock-${key}`];
+  }
+
+  function getCustomerObj(index) {
+    return state.objects.customers[index];
+  }
+
+  function trayItems() {
+    return state.objects.prepTray.items;
   }
 
   function isActiveInteractionMode() {
     return mode === "training" || mode === "playing";
   }
 
+  // Recomputes every interactive object's idle / selected / completed state consistently
+  function syncObjectStates() {
+    const items = trayItems();
+    const matchCount = state.customers.filter(
+      (c) => c && items.length > 0 && arraysMatchSet(items, c.recipe.ingredients)
+    ).length;
+
+    // 1. Stations & Restock buttons
+    for (const key of INGREDIENT_ORDER) {
+      const meta = INGREDIENT_META[key];
+      const st = getStation(key);
+      const rb = getRestockBtn(key);
+      const isHovered = pointer.hoverId === st.id;
+      const isRestockHovered = pointer.hoverId === rb.id;
+      const onTray = items.includes(key);
+
+      if (st.actionMode === "brewing" || st.actionMode === "restocking") {
+        st.state = "selected";
+      } else if (onTray || st.completedTimer > 0) {
+        st.state = "completed";
+      } else if (isHovered || (state.isTraining && state.firstHintActive && key === "beans")) {
+        st.state = "selected";
+      } else {
+        st.state = "idle";
+      }
+
+      if (st.actionMode === "restocking") {
+        rb.state = "selected";
+        rb.progress = st.progress;
+      } else if (rb.completedTimer > 0 || st.stock >= meta.maxStock) {
+        rb.state = "completed";
+        rb.progress = 0;
+      } else if (isRestockHovered || (state.isTraining && state.trainingStep === 3 && key === "beans")) {
+        rb.state = "selected";
+        rb.progress = 0;
+      } else {
+        rb.state = "idle";
+        rb.progress = 0;
+      }
+    }
+
+    // 2. Prep Tray
+    const tray = state.objects.prepTray;
+    if (matchCount > 0 || tray.completedTimer > 0) {
+      tray.state = "completed";
+    } else if (items.length > 0) {
+      tray.state = "selected";
+    } else {
+      tray.state = "idle";
+    }
+
+    // 3. Clear Button
+    const clearBtn = state.objects.clearButton;
+    if (clearBtn.completedTimer > 0) {
+      clearBtn.state = "completed";
+    } else if (items.length > 0 || pointer.hoverId === clearBtn.id) {
+      clearBtn.state = "selected";
+    } else {
+      clearBtn.state = "idle";
+    }
+
+    // 4. Customer Slots
+    for (let i = 0; i < MAX_SLOTS; i += 1) {
+      const custObj = getCustomerObj(i);
+      const cust = state.customers[i];
+      custObj.occupied = Boolean(cust);
+      if (custObj.completedTimer > 0) {
+        custObj.state = "completed";
+      } else if (cust && ((items.length > 0 && arraysMatchSet(items, cust.recipe.ingredients)) || pointer.hoverId === custObj.id)) {
+        custObj.state = "selected";
+      } else {
+        custObj.state = "idle";
+      }
+    }
+
+    // 5. Tip Jar
+    const jar = state.objects.tipJar;
+    jar.coins = Math.min(8, Math.floor(state.revenue / 12));
+    if (jar.completedTimer > 0) {
+      jar.state = "completed";
+    } else if (pointer.hoverId === jar.id || (state.hazardsActive && state.combo >= 2)) {
+      jar.state = "selected";
+    } else {
+      jar.state = "idle";
+    }
+  }
+
   function syncInstructionsBar() {
     if (!instructionsText) return;
     if (mode === "training") {
       instructionsText.innerHTML =
-        '<span><strong>Training Mode:</strong> No timer · No walkouts · Calm practice</span>' +
+        '<span><strong>Training:</strong> No timer · No walkouts</span>' +
         '<span class="sep">·</span>' +
-        '<span><strong>Prep:</strong> 1–4</span>' +
+        '<span><strong>States:</strong> Cream = Idle · Gold = Selected · Green ✓ = Done</span>' +
         '<span class="sep">·</span>' +
-        '<span><strong>Restock:</strong> Q / W / E / T</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>Serve:</strong> A / S / D / F</span>';
+        '<span><strong>Keys:</strong> 1–4 · Q/W/E/T · A/S/D/F</span>';
     } else {
       instructionsText.innerHTML =
-        '<span><strong>Prep:</strong> Click stations or 1–4</span>' +
+        '<span><strong>Prep:</strong> 1–4</span>' +
         '<span class="sep">·</span>' +
-        '<span><strong>Restock:</strong> Q / W / E / T</span>' +
+        '<span><strong>Restock:</strong> Q/W/E/T</span>' +
         '<span class="sep">·</span>' +
-        '<span><strong>Serve:</strong> Click customer or A / S / D / F</span>' +
+        '<span><strong>Serve:</strong> A/S/D/F</span>' +
         '<span class="sep">·</span>' +
         '<span><strong>Clear:</strong> X</span>' +
         '<span class="sep">·</span>' +
-        '<span><strong>Pause:</strong> P</span>';
+        '<span><strong>States:</strong> Idle · Gold = Selected · Green ✓ = Done</span>';
     }
   }
 
-  // Fit 960x540 logical canvas to stage while preserving exact 16:9 ratio
   function fitCanvasToWindow() {
     const style = window.getComputedStyle(stageArea);
     const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
@@ -336,7 +351,6 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  // Map client pointer coordinates into 960x540 logical space via bounding rect
   function toLogicalCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return { x: -1, y: -1 };
@@ -357,10 +371,6 @@
     coordReadout.textContent = `Canvas 960×540 · (${rx}, ${ry})`;
   }
 
-  function hitRect(px, py, r) {
-    return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
-  }
-
   function getShiftPhase(elapsed) {
     if (!state.hazardsActive) return "Training";
     if (elapsed < 30) return "Opening";
@@ -370,9 +380,7 @@
   }
 
   function getAvailableRecipes(elapsed) {
-    if (!state.hazardsActive) {
-      return RECIPES.filter((r) => r.trainingAllowed);
-    }
+    if (!state.hazardsActive) return RECIPES.filter((r) => r.trainingAllowed);
     return RECIPES.filter((r) => elapsed >= r.unlockAt);
   }
 
@@ -387,16 +395,7 @@
   }
 
   function spawnFloatingText(x, y, text, color = "#3b2316", size = 15) {
-    state.floatingTexts.push({
-      x,
-      y,
-      text,
-      color,
-      size,
-      life: 1.0,
-      maxLife: 1.0,
-      vy: -34
-    });
+    state.floatingTexts.push({ x, y, text, color, size, life: 1.0, maxLife: 1.0, vy: -34 });
   }
 
   function spawnParticles(x, y, count, color, speed = 64, gravity = 125, size = 4) {
@@ -481,39 +480,40 @@
     if (emptySlots.length === 0) return;
     const chosen = emptySlots[Math.floor(Math.random() * emptySlots.length)];
     state.customers[chosen] = makeCustomer(chosen);
+    getCustomerObj(chosen).occupied = true;
   }
 
   function triggerStation(key) {
     if (!isActiveInteractionMode()) return;
     const meta = INGREDIENT_META[key];
-    const st = state.stationState[key];
-    const stationRect = STATIONS.find((s) => s.key === key);
-    const cx = stationRect.x + stationRect.w * 0.5;
-    const cy = stationRect.y + 12;
+    const st = getStation(key);
+    const cx = st.position.x + st.shape.w * 0.5;
+    const cy = st.position.y + 12;
 
-    if (st.mode !== "idle") {
+    if (st.actionMode !== "none") {
       st.shake = 0.22;
       audio.error();
-      spawnFloatingText(cx, cy, st.mode === "restocking" ? "Restocking..." : "In progress", "#9C4221", 13);
+      spawnFloatingText(cx, cy, st.actionMode === "restocking" ? "Restocking..." : "In progress", "#9C4221", 13);
       return;
     }
 
-    if (state.stock[key] <= 0) {
+    if (st.stock <= 0) {
       st.shake = 0.28;
       audio.error();
       spawnFloatingText(cx, cy, `Out of ${meta.label}!`, "#C94C44", 14);
       return;
     }
 
-    if (state.tray.includes(key)) {
+    if (trayItems().includes(key)) {
       st.shake = 0.22;
       audio.error();
       spawnFloatingText(cx, cy, `${meta.label} ready`, "#8C5824", 13);
       return;
     }
 
-    state.stock[key] -= 1;
-    st.mode = "brewing";
+    st.stock -= 1;
+    st.actionMode = "brewing";
+    st.state = "selected";
     st.progress = 0;
     st.duration = meta.prepTime;
     st.pulse = 1;
@@ -524,25 +524,29 @@
   function triggerRestock(key) {
     if (!isActiveInteractionMode()) return;
     const meta = INGREDIENT_META[key];
-    const st = state.stationState[key];
-    const stationRect = STATIONS.find((s) => s.key === key);
-    const cx = stationRect.x + stationRect.w * 0.5;
-    const cy = stationRect.y + 12;
+    const st = getStation(key);
+    const rb = getRestockBtn(key);
+    const cx = st.position.x + st.shape.w * 0.5;
+    const cy = st.position.y + 12;
 
-    if (st.mode !== "idle") {
+    if (st.actionMode !== "none") {
       st.shake = 0.22;
       audio.error();
       return;
     }
 
-    if (state.stock[key] >= meta.maxStock) {
-      spawnFloatingText(cx, cy, `${meta.label} full`, "#567D5C", 13);
+    if (st.stock >= meta.maxStock) {
+      rb.completedTimer = 0.65;
+      rb.state = "completed";
+      spawnFloatingText(cx, cy, `${meta.label} full`, "#2E7D45", 13);
       return;
     }
 
     const cost = state.isTraining ? 0 : meta.restockCost;
     state.restockSpent += cost;
-    st.mode = "restocking";
+    st.actionMode = "restocking";
+    st.state = "selected";
+    rb.state = "selected";
     st.progress = 0;
     st.duration = meta.restockTime;
     st.pulse = 1;
@@ -551,42 +555,49 @@
       cx,
       cy,
       state.isTraining ? "Practice refill" : `Restock -$${cost}`,
-      state.isTraining ? "#3A7A49" : "#B45309",
+      state.isTraining ? "#2E7D45" : "#B45309",
       14
     );
   }
 
   function dumpTray() {
-    if (!isActiveInteractionMode() || state.tray.length === 0) return;
-    state.tray = [];
-    state.trayShake = 0.24;
+    const tray = state.objects.prepTray;
+    const clearBtn = state.objects.clearButton;
+    if (!isActiveInteractionMode() || tray.items.length === 0) return;
+    tray.items = [];
+    tray.shake = 0.24;
+    tray.state = "idle";
+    clearBtn.completedTimer = 0.85;
+    clearBtn.state = "completed";
     audio.dump();
-    spawnParticles(TRAY_RECT.x + TRAY_RECT.w * 0.5, TRAY_RECT.y + 30, 8, "#B8A795", 52, 70, 5);
-    spawnFloatingText(TRAY_RECT.x + TRAY_RECT.w * 0.5, TRAY_RECT.y + 8, "Tray cleared", "#6E5544", 13.5);
+    spawnParticles(tray.position.x + tray.shape.w * 0.5, tray.position.y + 30, 8, "#B8A795", 52, 70, 5);
+    spawnFloatingText(tray.position.x + tray.shape.w * 0.5, tray.position.y + 8, "Tray cleared", "#5C4535", 13.5);
   }
 
   function tryServeCustomer(slotIndex) {
     if (!isActiveInteractionMode()) return;
     const cust = state.customers[slotIndex];
-    const slot = CUSTOMER_SLOTS[slotIndex];
+    const custObj = getCustomerObj(slotIndex);
+    const tray = state.objects.prepTray;
+    const jar = state.objects.tipJar;
+    const cx = custObj.meta.centerX;
     if (!cust) return;
 
-    if (state.tray.length === 0) {
+    if (tray.items.length === 0) {
       cust.shake = 0.2;
       audio.error();
-      spawnFloatingText(slot.x, 96, "Prep first!", "#9C4221", 13.5);
+      spawnFloatingText(cx, 96, "Prep first!", "#9C4221", 13.5);
       return;
     }
 
-    if (!arraysMatchSet(state.tray, cust.recipe.ingredients)) {
+    if (!arraysMatchSet(tray.items, cust.recipe.ingredients)) {
       cust.shake = 0.3;
-      // No patience penalty during calm training
       if (state.hazardsActive) {
         cust.patience = Math.max(0.5, cust.patience - 2.4);
       }
-      state.trayShake = 0.28;
+      tray.shake = 0.28;
       audio.error();
-      spawnFloatingText(slot.x, 94, state.isTraining ? "Check recipe!" : "Wrong mix!", "#C94C44", 15);
+      spawnFloatingText(cx, 94, state.isTraining ? "Check recipe!" : "Wrong mix!", "#C94C44", 15);
       return;
     }
 
@@ -609,31 +620,41 @@
       state.satisfaction = 100;
     }
 
-    state.tray = [];
-    state.trayPop = 1;
-    state.tipJarBounce = 1;
+    tray.items = [];
+    tray.pop = 1;
+    tray.completedTimer = 0.7;
+    tray.state = "completed";
+
+    jar.bounce = 1;
+    jar.completedTimer = 0.9;
+    jar.state = "completed";
+
+    custObj.occupied = false;
+    custObj.completedTimer = 0.95;
+    custObj.lastEarned = earned;
+    custObj.state = "completed";
     state.customers[slotIndex] = null;
 
     audio.serve(isFast);
-    spawnParticles(slot.x, 142, isFast ? 15 : 10, isFast ? "#F5BE4F" : "#80B973", 92, 175, 4.2);
-    spawnFloatingText(slot.x, 108, `+$${earned}${tip > 0 ? " tip!" : ""}`, "#2E7042", 18);
+    spawnParticles(cx, 142, isFast ? 15 : 10, isFast ? "#F5BE4F" : "#80B973", 92, 175, 4.2);
+    spawnFloatingText(cx, 108, `+$${earned}${tip > 0 ? " tip!" : ""}`, "#2E7042", 18);
 
     if (state.isTraining) {
       if (state.trainingStep === 1) {
-        // Espresso served -> introduce Latte (2 ingredients)
         state.trainingStep = 2;
         state.customers[1] = makeCustomer(1, "latte");
-        spawnFloatingText(CUSTOMER_SLOTS[1].x, 82, "Nice! Try a Latte", "#326B3F", 13.5);
+        getCustomerObj(1).occupied = true;
+        spawnFloatingText(getCustomerObj(1).meta.centerX, 82, "Nice! Try a Latte", "#2E7042", 13.5);
       } else if (state.trainingStep === 2) {
-        // Latte served -> quick Beans restock lesson
         state.trainingStep = 3;
-        spawnFloatingText(STATIONS[0].x + STATIONS[0].w * 0.5, STATIONS[0].y - 12, "Restock Beans [Q]", "#9A5812", 13.5);
+        const beansSt = getStation("beans");
+        spawnFloatingText(beansSt.position.x + beansSt.shape.w * 0.5, beansSt.position.y - 12, "Restock Beans [Q]", "#9A5812", 13.5);
       }
       return;
     }
 
     if (state.combo >= 2) {
-      spawnFloatingText(slot.x, 84, `${state.combo}x Streak!`, "#C47D18", 13.5);
+      spawnFloatingText(cx, 84, `${state.combo}x Streak!`, "#C47D18", 13.5);
     }
 
     state.spawnTimer = Math.min(state.spawnTimer, 1.35);
@@ -641,8 +662,15 @@
     state.screenFlashColor = "rgba(255, 240, 195, 0.22)";
   }
 
+  function resetPlayfield(isTraining) {
+    Object.assign(state, createFreshState(isTraining));
+    resetRegistry(state.objects);
+    pointer.hoverId = null;
+    syncObjectStates();
+  }
+
   function startTraining() {
-    Object.assign(state, createFreshState(true));
+    resetPlayfield(true);
     mode = "training";
     titleOverlay.hidden = true;
     trainingDoneOverlay.hidden = true;
@@ -654,15 +682,16 @@
     retryBarBtn.disabled = false;
     pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
 
-    // Single calm customer ordering Espresso so the first interaction is unmistakable
     state.customers[0] = makeCustomer(0, "espresso");
+    getCustomerObj(0).occupied = true;
+    syncObjectStates();
     syncInstructionsBar();
     audio.startBell();
     startBtn.blur();
   }
 
   function startShift() {
-    Object.assign(state, createFreshState(false));
+    resetPlayfield(false);
     mode = "playing";
     titleOverlay.hidden = true;
     trainingDoneOverlay.hidden = true;
@@ -676,6 +705,7 @@
 
     spawnCustomerIfSpace();
     state.spawnTimer = 1.6;
+    syncObjectStates();
     syncInstructionsBar();
     audio.startBell();
     startBtn.blur();
@@ -741,8 +771,7 @@
       summaryBadge.textContent = "Closed Early";
       summaryBadge.classList.add("warn");
       summaryTitle.textContent = "Satisfaction Ran Dry!";
-      summaryNote.textContent =
-        "The morning line grew too restless. Restock early and run parallel stations.";
+      summaryNote.textContent = "The morning line grew too restless. Restock early and run parallel stations.";
       audio.angryLeave();
     } else {
       summaryBadge.textContent = "Shift Complete";
@@ -770,9 +799,7 @@
     }
 
     if (mode === "title" || mode === "training_done") {
-      if (Math.random() < dt * 1.8) {
-        spawnSteam(64, 386, 1, 0.28);
-      }
+      if (Math.random() < dt * 1.8) spawnSteam(64, 386, 1, 0.28);
       updateParticles(dt);
       return;
     }
@@ -788,55 +815,79 @@
     }
 
     if (state.screenFlash > 0) state.screenFlash = Math.max(0, state.screenFlash - dt * 0.8);
-    if (state.trayShake > 0) state.trayShake = Math.max(0, state.trayShake - dt);
-    if (state.trayPop > 0) state.trayPop = Math.max(0, state.trayPop - dt * 2.5);
-    if (state.tipJarBounce > 0) state.tipJarBounce = Math.max(0, state.tipJarBounce - dt * 3.0);
 
+    // Decay transient object feedback timers
+    for (const obj of state.objects.all) {
+      if (typeof obj.completedTimer === "number" && obj.completedTimer > 0) {
+        obj.completedTimer = Math.max(0, obj.completedTimer - dt);
+      }
+      if (typeof obj.pulse === "number" && obj.pulse > 0) {
+        obj.pulse = Math.max(0, obj.pulse - dt * 2.5);
+      }
+      if (typeof obj.shake === "number" && obj.shake > 0) {
+        obj.shake = Math.max(0, obj.shake - dt);
+      }
+      if (typeof obj.pop === "number" && obj.pop > 0) {
+        obj.pop = Math.max(0, obj.pop - dt * 2.5);
+      }
+      if (typeof obj.bounce === "number" && obj.bounce > 0) {
+        obj.bounce = Math.max(0, obj.bounce - dt * 3.0);
+      }
+    }
+
+    // Update stations
     for (const key of INGREDIENT_ORDER) {
-      const st = state.stationState[key];
       const meta = INGREDIENT_META[key];
-      const stationRect = STATIONS.find((s) => s.key === key);
-      const cx = stationRect.x + stationRect.w * 0.5;
+      const st = getStation(key);
+      const rb = getRestockBtn(key);
+      const cx = st.position.x + st.shape.w * 0.5;
 
-      if (st.pulse > 0) st.pulse = Math.max(0, st.pulse - dt * 2.5);
-      if (st.shake > 0) st.shake = Math.max(0, st.shake - dt);
-
-      if (st.mode === "brewing") {
+      if (st.actionMode === "brewing") {
         st.progress += dt / st.duration;
         if ((key === "beans" || key === "milk") && Math.random() < dt * 5) {
-          spawnSteam(cx - 56, stationRect.y + 22, 1, 0.36);
+          spawnSteam(cx - 56, st.position.y + 22, 1, 0.36);
         }
         if (st.progress >= 1) {
-          st.mode = "idle";
+          st.actionMode = "none";
           st.progress = 0;
           st.pulse = 1;
-          if (!state.tray.includes(key)) {
-            state.tray.push(key);
-            state.trayPop = 0.85;
+          st.completedTimer = 1.0;
+          if (!state.objects.prepTray.items.includes(key)) {
+            state.objects.prepTray.items.push(key);
+            state.objects.prepTray.pop = 0.85;
           }
           audio.stationDone(key);
-          spawnParticles(TRAY_RECT.x + TRAY_RECT.w * 0.5, TRAY_RECT.y + 28, 6, meta.accent, 48, 90, 3.2);
+          spawnParticles(
+            state.objects.prepTray.position.x + state.objects.prepTray.shape.w * 0.5,
+            state.objects.prepTray.position.y + 28,
+            6,
+            meta.accent,
+            48,
+            90,
+            3.2
+          );
 
-          // Remove the first-interaction hint permanently right after first successful brew
           if (state.isTraining && key === "beans" && state.firstHintActive) {
             state.firstHintActive = false;
             state.firstHintCleared = true;
             if (state.trainingStep === 0) state.trainingStep = 1;
-            spawnFloatingText(cx, stationRect.y - 8, "Espresso ready!", "#2E7042", 14.5);
+            spawnFloatingText(cx, st.position.y - 8, "Espresso ready!", "#2E7042", 14.5);
           }
         }
-      } else if (st.mode === "restocking") {
+      } else if (st.actionMode === "restocking") {
         st.progress += dt / st.duration;
         if (st.progress >= 1) {
-          st.mode = "idle";
+          st.actionMode = "none";
           st.progress = 0;
           st.pulse = 1;
-          state.stock[key] = meta.maxStock;
+          st.stock = meta.maxStock;
+          rb.completedTimer = 1.0;
           audio.restockDone();
-          spawnFloatingText(cx, stationRect.y + 12, `${meta.label} Full!`, "#357A49", 14);
-          spawnParticles(cx, stationRect.y + 30, 7, "#88BF7E", 58, 110, 3.5);
+          spawnFloatingText(cx, st.position.y + 12, `${meta.label} Full!`, "#2E7D45", 14);
+          spawnParticles(cx, st.position.y + 30, 7, "#88BF7E", 58, 110, 3.5);
 
           if (state.isTraining && state.trainingStep === 3 && key === "beans") {
+            syncObjectStates();
             completeTraining();
             return;
           }
@@ -844,7 +895,6 @@
       }
     }
 
-    // Later spawning waves stay inactive during calm training
     if (state.hazardsActive) {
       state.spawnTimer -= dt;
       const occupied = state.customers.filter(Boolean).length;
@@ -859,7 +909,7 @@
     for (let i = 0; i < MAX_SLOTS; i += 1) {
       const cust = state.customers[i];
       if (!cust) continue;
-      const slot = CUSTOMER_SLOTS[i];
+      const custObj = getCustomerObj(i);
 
       cust.enterAnim = Math.min(1, cust.enterAnim + dt * 3.6);
       const lowPatience = state.hazardsActive && cust.patience / cust.maxPatience < 0.3;
@@ -877,17 +927,17 @@
         }
       }
 
-      // Patience drain & angry walkouts strictly disabled during training
       if (state.hazardsActive) {
         cust.patience -= dt;
         if (cust.patience <= 0) {
           state.customers[i] = null;
+          custObj.occupied = false;
           state.missed += 1;
           state.combo = 0;
           state.satisfaction = Math.max(0, state.satisfaction - 15);
           audio.angryLeave();
-          spawnFloatingText(slot.x, 102, "Walked out! -15%", "#C94C44", 16);
-          spawnParticles(slot.x, 148, 10, "#D9665B", 72, 125, 4);
+          spawnFloatingText(custObj.meta.centerX, 102, "Walked out! -15%", "#C94C44", 16);
+          spawnParticles(custObj.meta.centerX, 148, 10, "#D9665B", 72, 125, 4);
           state.screenFlash = 0.14;
           state.screenFlashColor = "rgba(215, 75, 65, 0.24)";
           state.spawnTimer = Math.min(state.spawnTimer, 2.2);
@@ -895,6 +945,7 @@
       }
     }
 
+    syncObjectStates();
     updateParticles(dt);
 
     if (state.hazardsActive) {
@@ -959,22 +1010,40 @@
     }
   }
 
-  // Original low-contrast muted cafe background (visually separated from crisp interactive objects)
+  function drawStateHalo(x, y, w, h, r, stateName) {
+    const pal = getStatePalette(stateName);
+    if (!pal.halo) return;
+    fillRoundRect(x - 4, y - 4, w + 8, h + 8, r + 4, pal.halo);
+  }
+
+  function drawCheckBadge(cx, cy, r = 8.5, bg = "#2E8547") {
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.45, cy + r * 0.05);
+    ctx.lineTo(cx - r * 0.1, cy + r * 0.38);
+    ctx.lineTo(cx + r * 0.48, cy - r * 0.32);
+    ctx.stroke();
+  }
+
   function drawBackground() {
-    // Muted warm oatmeal plaster wall
     const wallGrad = ctx.createLinearGradient(0, 48, 0, 272);
     wallGrad.addColorStop(0, "#EFE6DA");
     wallGrad.addColorStop(1, "#E3D6C6");
     ctx.fillStyle = wallGrad;
     ctx.fillRect(0, 48, W, 224);
 
-    // Subtle soft wallpaper stripes
     ctx.fillStyle = "rgba(155, 134, 112, 0.055)";
     for (let x = 0; x < W; x += 48) {
       ctx.fillRect(x, 48, 18, 180);
     }
 
-    // Soft arched morning window (muted pastel sky & distant silhouettes)
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(62, 222);
@@ -990,7 +1059,6 @@
     ctx.fill();
     ctx.clip();
 
-    // Drifting soft clouds
     const cloudOffset = (worldTime * 4.5) % 210;
     ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
     ctx.beginPath();
@@ -999,7 +1067,6 @@
     ctx.arc(121 + cloudOffset - 60, 112, 14, 0, Math.PI * 2);
     ctx.fill();
 
-    // Distant muted rooftops + bakery tree silhouette
     ctx.fillStyle = "#D4C2B3";
     ctx.fillRect(58, 188, 52, 40);
     ctx.fillStyle = "#C6B4A6";
@@ -1013,7 +1080,6 @@
     ctx.fill();
     ctx.restore();
 
-    // Soft window frame (no harsh black border)
     ctx.strokeStyle = "#BBA590";
     ctx.lineWidth = 5;
     ctx.beginPath();
@@ -1032,7 +1098,6 @@
     ctx.lineTo(200, 148);
     ctx.stroke();
 
-    // Faint subway tile backsplash running behind the counter wall
     ctx.fillStyle = "rgba(255, 250, 242, 0.28)";
     ctx.fillRect(0, 198, W, 27);
     ctx.strokeStyle = "rgba(155, 138, 118, 0.14)";
@@ -1053,15 +1118,12 @@
       }
     }
 
-    // Muted cafe wall shelf + ceramic tins + monstera plant
     fillRoundRect(318, 138, 324, 8, 3, "#C6B19C");
     fillRoundRect(344, 114, 20, 24, 4, "#DACAB8");
     fillRoundRect(370, 110, 22, 28, 4, "#BCC8BC");
     fillRoundRect(566, 113, 24, 25, 4, "#DCC2A0");
-    // Tiny cups stacked softly
     fillRoundRect(410, 126, 16, 12, 3, "#E8DFD3");
     fillRoundRect(412, 115, 12, 11, 3, "#EDE5DB");
-    // Potted plant (low contrast sage)
     ctx.fillStyle = "#A4B8A5";
     ctx.beginPath();
     ctx.ellipse(610, 121, 7, 13, -0.35, 0, Math.PI * 2);
@@ -1070,7 +1132,6 @@
     ctx.fill();
     fillRoundRect(605, 123, 22, 15, 3, "#CCA58C");
 
-    // Softened background chalkboard (decorative, recedes behind order bubbles)
     fillRoundRect(738, 72, 166, 94, 8, "#6E7B73", "#BDA994", 3);
     ctx.fillStyle = "rgba(248, 242, 232, 0.62)";
     ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
@@ -1082,7 +1143,6 @@
     ctx.fillText("Steamed Milk", 821, 131);
     ctx.fillText("Fresh Croissants", 821, 147);
 
-    // Subtle brass pendant lamps casting soft ambient light
     for (const lx of [266, 480, 694]) {
       ctx.strokeStyle = "rgba(128, 108, 90, 0.45)";
       ctx.lineWidth = 1.8;
@@ -1107,7 +1167,6 @@
       ctx.fill();
     }
 
-    // Desaturated sage wainscoting behind customers
     ctx.fillStyle = "#AAB9AC";
     ctx.fillRect(0, 225, W, 48);
     ctx.fillStyle = "#95A697";
@@ -1118,7 +1177,6 @@
       ctx.strokeRect(x, 234, 44, 31);
     }
 
-    // Subtle warm sunbeam haze
     ctx.save();
     const beamGrad = ctx.createLinearGradient(86, 86, 420, 320);
     beamGrad.addColorStop(0, "rgba(255, 244, 214, 0.2)");
@@ -1133,7 +1191,6 @@
     ctx.fill();
     ctx.restore();
 
-    // Gentle atmospheric veil separating background from high-contrast interactive foreground
     ctx.fillStyle = "rgba(244, 236, 224, 0.18)";
     ctx.fillRect(0, 48, W, 224);
 
@@ -1147,32 +1204,50 @@
 
   function drawCustomer(slotIndex) {
     const cust = state.customers[slotIndex];
-    const slot = CUSTOMER_SLOTS[slotIndex];
+    const custObj = getCustomerObj(slotIndex);
+    const cxCenter = custObj.meta.centerX;
+
+    // Draw completed state celebration card briefly after serving
+    if (!cust && custObj.state === "completed") {
+      const bx = cxCenter - 68;
+      const by = 112;
+      drawStateHalo(bx, by, 136, 54, 12, "completed");
+      fillRoundRect(bx, by, 136, 54, 12, "#E4F6E2", "#2E8547", 2.8);
+      drawCheckBadge(cxCenter - 40, by + 27, 10, "#2E8547");
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#1E5B2F";
+      ctx.font = "bold 12px 'Trebuchet MS', sans-serif";
+      ctx.fillText("SERVED!", cxCenter - 22, by + 24);
+      ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
+      ctx.fillStyle = "#2E7D45";
+      ctx.fillText(`+$${custObj.lastEarned} earned`, cxCenter - 22, by + 40);
+      return;
+    }
+
     if (!cust) {
-      fillRoundRect(slot.x - 24, 254, 48, 10, 5, "rgba(95, 78, 62, 0.1)");
+      fillRoundRect(cxCenter - 24, 254, 48, 10, 5, "rgba(95, 78, 62, 0.1)");
       return;
     }
 
     const slideY = (1 - cust.enterAnim) * 30;
     const bob = Math.sin(cust.bobPhase) * 2.2;
     const shakeX = cust.shake > 0 ? Math.sin(worldTime * 55) * 5.5 : 0;
-    const cx = slot.x + shakeX;
+    const cx = cxCenter + shakeX;
     const baseY = 276 + slideY + bob;
 
     const ratio = state.hazardsActive ? Math.max(0, cust.patience / cust.maxPatience) : 1;
-    const matchesTray = state.tray.length > 0 && arraysMatchSet(state.tray, cust.recipe.ingredients);
+    const matchesTray = trayItems().length > 0 && arraysMatchSet(trayItems(), cust.recipe.ingredients);
 
-    if (matchesTray) {
+    if (custObj.state === "selected") {
       const pulse = 0.55 + Math.sin(worldTime * 7) * 0.25;
       ctx.save();
-      ctx.fillStyle = `rgba(245, 194, 72, ${pulse * 0.42})`;
+      ctx.fillStyle = `rgba(246, 195, 74, ${pulse * 0.45})`;
       ctx.beginPath();
-      ctx.ellipse(cx, 194, 64, 76, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, 194, 66, 78, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // Crisp foreground shadow outline around character to pop off muted wall
     ctx.fillStyle = cust.shirt;
     ctx.beginPath();
     ctx.ellipse(cx, baseY - 18, 41, 43, 0, Math.PI, 0, false);
@@ -1188,7 +1263,6 @@
       fillRoundRect(cx - 24, baseY - 52, 48, 14, 7, "#FFF3DC", "#5C3D26", 1.8);
     }
 
-    // Neck & Head
     ctx.fillStyle = cust.skin;
     ctx.fillRect(cx - 9, baseY - 62, 18, 18);
 
@@ -1200,7 +1274,6 @@
     ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Hair
     ctx.fillStyle = cust.hair;
     if (cust.hairStyle === 0) {
       ctx.beginPath();
@@ -1241,14 +1314,12 @@
       ctx.fill();
     }
 
-    // Cheeks
     ctx.fillStyle = ratio < 0.3 ? "rgba(218, 72, 62, 0.38)" : "rgba(232, 138, 128, 0.3)";
     ctx.beginPath();
     ctx.ellipse(cx - 13.5, baseY - 74, 4.8, 3, 0, 0, Math.PI * 2);
     ctx.ellipse(cx + 13.5, baseY - 74, 4.8, 3, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Eyes
     const eyeY = baseY - 81;
     if (cust.blinking) {
       ctx.strokeStyle = "#24150D";
@@ -1312,24 +1383,19 @@
     }
     ctx.stroke();
 
-    // High-contrast crisp order bubble
-    const hovered = pointer.hoverId === `customer-${slotIndex}`;
+    // Order bubble reflecting idle vs selected state
     const bx = cx - 80;
     const by = 66;
     const bw = 160;
     const bh = 74;
-    const borderColor = matchesTray
-      ? "#E0971E"
-      : ratio < 0.28
-      ? "#C94C44"
-      : hovered
-      ? "#3B2316"
-      : "#5A3822";
+    const pal = getStatePalette(custObj.state);
+    const borderColor = ratio < 0.28 && custObj.state === "idle" ? "#C94C44" : custObj.state === "selected" ? pal.border : "#5A3822";
+    const borderW = custObj.state === "selected" ? pal.borderWidth : 2.3;
 
-    // Grounded drop shadow
+    if (custObj.state === "selected") drawStateHalo(bx, by, bw, bh, 11, "selected");
     fillRoundRect(bx + 2, by + 4, bw, bh, 11, "rgba(42, 26, 16, 0.18)");
 
-    ctx.fillStyle = "#FFFDF8";
+    ctx.fillStyle = custObj.state === "selected" ? "#FFFDF4" : "#FFFDF8";
     ctx.beginPath();
     ctx.moveTo(cx - 8, by + bh - 1);
     ctx.lineTo(cx + 8, by + bh - 1);
@@ -1337,10 +1403,10 @@
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = borderColor;
-    ctx.lineWidth = matchesTray ? 3.2 : 2.4;
+    ctx.lineWidth = borderW;
     ctx.stroke();
 
-    fillRoundRect(bx, by, bw, bh, 11, "#FFFDF8", borderColor, matchesTray ? 3.2 : 2.4);
+    fillRoundRect(bx, by, bw, bh, 11, "#FFFDF8", borderColor, borderW);
 
     ctx.textAlign = "left";
     ctx.font = "bold 12px 'Trebuchet MS', sans-serif";
@@ -1352,7 +1418,6 @@
     ctx.fillStyle = "#2D7A41";
     ctx.fillText(`$${cust.recipe.price}`, bx + bw - 9, by + 18);
 
-    // Ingredient pills
     const ings = cust.recipe.ingredients;
     const pillW = 31;
     const gap = 5;
@@ -1360,60 +1425,30 @@
     let px = cx - totalW * 0.5;
     const py = by + 26;
     for (const ing of ings) {
-      drawIngredientChip(px, py, pillW, 25, ing, state.tray.includes(ing));
+      drawIngredientChip(px, py, pillW, 25, ing, trayItems().includes(ing));
       px += pillW + gap;
     }
 
-    // Patience bar (shows calm "Relaxed" full bar in training mode)
     const barX = bx + 9;
     const barY = by + 58;
     const barW = bw - 18;
     fillRoundRect(barX, barY, barW, 8, 4, "#E6DAC8");
-    const barColor = !state.hazardsActive
-      ? "#4C9A63"
-      : ratio >= 0.55
-      ? "#4C9A63"
-      : ratio >= 0.28
-      ? "#E09F3E"
-      : "#D14949";
-    if (ratio > 0) {
-      fillRoundRect(barX, barY, Math.max(6, barW * ratio), 8, 4, barColor);
-    }
+    const barColor = !state.hazardsActive ? "#4C9A63" : ratio >= 0.55 ? "#4C9A63" : ratio >= 0.28 ? "#E09F3E" : "#D14949";
+    if (ratio > 0) fillRoundRect(barX, barY, Math.max(6, barW * ratio), 8, 4, barColor);
 
     if (matchesTray) {
       fillRoundRect(cx - 42, by - 12, 84, 17, 8.5, "#E0961E", "#3B2316", 1.8);
       ctx.fillStyle = "#FFFDF7";
       ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(`SERVE [${slot.key}]`, cx, by);
+      ctx.fillText(`SERVE [${custObj.meta.key}]`, cx, by);
     }
   }
 
   function drawIngredientChip(x, y, w, h, key, checked) {
-    fillRoundRect(
-      x,
-      y,
-      w,
-      h,
-      6,
-      checked ? "#DFF2DE" : "#F3E8D6",
-      checked ? "#2E7D45" : "#B89A74",
-      checked ? 2 : 1.4
-    );
+    fillRoundRect(x, y, w, h, 6, checked ? "#DFF2DE" : "#F3E8D6", checked ? "#2E7D45" : "#B89A74", checked ? 2 : 1.4);
     drawIngredientIcon(x + w * 0.5, y + h * 0.5, key, 7.6);
-    if (checked) {
-      ctx.fillStyle = "#2E7D45";
-      ctx.beginPath();
-      ctx.arc(x + w - 3, y + 3, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(x + w - 5.2, y + 3);
-      ctx.lineTo(x + w - 3.3, y + 5);
-      ctx.lineTo(x + w - 0.5, y + 1);
-      ctx.stroke();
-    }
+    if (checked) drawCheckBadge(x + w - 3, y + 3, 5.5, "#2E8547");
   }
 
   function drawIngredientIcon(cx, cy, key, r) {
@@ -1470,7 +1505,6 @@
   }
 
   function drawCounterAndPrepArea() {
-    // Rich dark walnut counter slab (anchors bright usable stations & tray!)
     const topGrad = ctx.createLinearGradient(0, 272, 0, 294);
     topGrad.addColorStop(0, "#7E5132");
     topGrad.addColorStop(1, "#5C3921");
@@ -1479,7 +1513,6 @@
     ctx.fillStyle = "#3E2413";
     ctx.fillRect(0, 288, W, 4);
 
-    // Lower barista surface (deep warm espresso wood for strong figure-ground contrast)
     const deskGrad = ctx.createLinearGradient(0, 292, 0, H);
     deskGrad.addColorStop(0, "#4F301C");
     deskGrad.addColorStop(0.6, "#3F2515");
@@ -1496,30 +1529,43 @@
       ctx.stroke();
     }
 
-    // Tip jar
-    const tipBounce = Math.sin(state.tipJarBounce * Math.PI) * 6;
-    const tx = 216;
-    const ty = 294 - tipBounce;
-    fillRoundRect(tx - 26, ty, 52, 54, 10, "rgba(226, 244, 248, 0.42)", "rgba(255, 255, 255, 0.72)", 2);
-    fillRoundRect(tx - 22, ty - 6, 44, 9, 3, "#C59B57", "#6B4D1E", 1.5);
-    const coinCount = Math.min(8, Math.floor(state.revenue / 12));
-    for (let c = 0; c < coinCount; c += 1) {
+    // 1. Tip Jar object (distinct idle / selected / completed states)
+    const jar = state.objects.tipJar;
+    const jarPal = getStatePalette(jar.state);
+    const tipBounce = Math.sin(jar.bounce * Math.PI) * 6;
+    const jx = jar.position.x;
+    const jy = jar.position.y - tipBounce;
+    if (jar.state !== "idle") drawStateHalo(jx, jy, jar.shape.w, jar.shape.h, jar.shape.r, jar.state);
+    fillRoundRect(
+      jx,
+      jy,
+      jar.shape.w,
+      jar.shape.h,
+      jar.shape.r,
+      jar.state === "completed" ? "rgba(216, 246, 214, 0.56)" : jar.state === "selected" ? "rgba(255, 240, 198, 0.5)" : "rgba(226, 244, 248, 0.36)",
+      jar.state === "idle" ? "rgba(255, 255, 255, 0.68)" : jarPal.border,
+      jar.state === "idle" ? 1.8 : 2.8
+    );
+    fillRoundRect(jx + 4, jy - 6, 44, 9, 3, "#C59B57", "#6B4D1E", 1.5);
+    const tx = jx + jar.shape.w * 0.5;
+    for (let c = 0; c < jar.coins; c += 1) {
       ctx.fillStyle = "#F3BF4B";
       ctx.strokeStyle = "#9C6B14";
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.ellipse(tx + ((c % 3) - 1) * 10, ty + 45 - Math.floor(c / 3) * 7, 7.5, 3.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(tx + ((c % 3) - 1) * 10, jy + 45 - Math.floor(c / 3) * 7, 7.5, 3.4, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
-    fillRoundRect(tx - 17, ty + 16, 34, 15, 3, "#FFF7E4", "#9F7B4E", 1.2);
+    fillRoundRect(tx - 17, jy + 16, 34, 15, 3, "#FFF7E4", "#9F7B4E", 1.2);
     ctx.fillStyle = "#3D2514";
     ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("TIPS", tx, ty + 27);
+    ctx.fillText("TIPS", tx, jy + 27);
+    if (jar.state === "completed") drawCheckBadge(jx + jar.shape.w - 4, jy + 4, 7.5, "#2E8547");
 
     // Left counter status card
-    const lowKeys = INGREDIENT_ORDER.filter((k) => state.stock[k] <= 2);
+    const lowKeys = INGREDIENT_ORDER.filter((k) => getStation(k).stock <= 2);
     fillRoundRect(
       18,
       294,
@@ -1546,30 +1592,56 @@
       331
     );
 
-    // Center high-contrast Serving Prep Tray
-    const shakeX = state.trayShake > 0 ? Math.sin(worldTime * 60) * 5 : 0;
-    const popScale = 1 + Math.sin(state.trayPop * Math.PI) * 0.05;
+    // 2. Prep Tray object (distinct idle / selected / completed states)
+    const tray = state.objects.prepTray;
+    const trayPal = getStatePalette(tray.state);
+    const items = tray.items;
+    const shakeX = tray.shake > 0 ? Math.sin(worldTime * 60) * 5 : 0;
+    const popScale = 1 + Math.sin(tray.pop * Math.PI) * 0.05;
     ctx.save();
-    ctx.translate(TRAY_RECT.x + TRAY_RECT.w * 0.5 + shakeX, TRAY_RECT.y + TRAY_RECT.h * 0.5);
+    ctx.translate(tray.position.x + tray.shape.w * 0.5 + shakeX, tray.position.y + tray.shape.h * 0.5);
     ctx.scale(popScale, popScale);
-    ctx.translate(-(TRAY_RECT.x + TRAY_RECT.w * 0.5), -(TRAY_RECT.y + TRAY_RECT.h * 0.5));
+    ctx.translate(-(tray.position.x + tray.shape.w * 0.5), -(tray.position.y + tray.shape.h * 0.5));
 
-    fillRoundRect(TRAY_RECT.x + 2, TRAY_RECT.y + 4, TRAY_RECT.w, TRAY_RECT.h, 14, "rgba(14, 7, 3, 0.35)");
-    fillRoundRect(TRAY_RECT.x, TRAY_RECT.y, TRAY_RECT.w, TRAY_RECT.h, 14, "#E9D2AD", "#D4A359", 3);
-    fillRoundRect(TRAY_RECT.x + 8, TRAY_RECT.y + 6, TRAY_RECT.w - 16, TRAY_RECT.h - 12, 9, "#FFFBF2", "#D4BA94", 1.5);
+    if (tray.state !== "idle") drawStateHalo(tray.position.x, tray.position.y, tray.shape.w, tray.shape.h, tray.shape.r, tray.state);
+    fillRoundRect(tray.position.x + 2, tray.position.y + 4, tray.shape.w, tray.shape.h, tray.shape.r, "rgba(14, 7, 3, 0.35)");
+    fillRoundRect(
+      tray.position.x,
+      tray.position.y,
+      tray.shape.w,
+      tray.shape.h,
+      tray.shape.r,
+      tray.state === "completed" ? "#D5EED3" : tray.state === "selected" ? "#F7E2B6" : "#E9D2AD",
+      tray.state === "idle" ? "#C8A46E" : trayPal.border,
+      tray.state === "idle" ? 2.5 : trayPal.borderWidth
+    );
+    fillRoundRect(
+      tray.position.x + 8,
+      tray.position.y + 6,
+      tray.shape.w - 16,
+      tray.shape.h - 12,
+      9,
+      tray.state === "completed" ? "#F1FBF0" : "#FFFBF2",
+      tray.state === "completed" ? "#8AC78E" : "#D4BA94",
+      1.5
+    );
 
     ctx.textAlign = "left";
-    ctx.fillStyle = "#5F3E24";
+    ctx.fillStyle = tray.state === "completed" ? "#266B38" : tray.state === "selected" ? "#9C610C" : "#5F3E24";
     ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
-    ctx.fillText("PREP TRAY", TRAY_RECT.x + 16, TRAY_RECT.y + 20);
+    ctx.fillText(
+      tray.state === "completed" ? "TRAY · READY ✓" : tray.state === "selected" ? "TRAY · MIXING" : "PREP TRAY",
+      tray.position.x + 16,
+      tray.position.y + 20
+    );
 
-    const hasBeans = state.tray.includes("beans");
-    const hasMilk = state.tray.includes("milk");
-    const hasSyrup = state.tray.includes("syrup");
-    const hasPastry = state.tray.includes("pastry");
+    const hasBeans = items.includes("beans");
+    const hasMilk = items.includes("milk");
+    const hasSyrup = items.includes("syrup");
+    const hasPastry = items.includes("pastry");
 
-    const cupX = TRAY_RECT.x + 68;
-    const cupY = TRAY_RECT.y + 42;
+    const cupX = tray.position.x + 68;
+    const cupY = tray.position.y + 42;
     if (hasBeans || hasMilk || hasSyrup) {
       ctx.fillStyle = "#DFD2BE";
       ctx.beginPath();
@@ -1613,8 +1685,8 @@
       ctx.setLineDash([]);
     }
 
-    const plateX = TRAY_RECT.x + 140;
-    const plateY = TRAY_RECT.y + 42;
+    const plateX = tray.position.x + 140;
+    const plateY = tray.position.y + 42;
     if (hasPastry) {
       ctx.fillStyle = "#EAE0CF";
       ctx.strokeStyle = "#9F8F76";
@@ -1626,54 +1698,48 @@
       drawIngredientIcon(plateX, plateY + 1, "pastry", 14.5);
     }
 
-    const chipBaseX = TRAY_RECT.x + 190;
+    const chipBaseX = tray.position.x + 190;
     for (let i = 0; i < INGREDIENT_ORDER.length; i += 1) {
       const k = INGREDIENT_ORDER[i];
-      const active = state.tray.includes(k);
+      const active = items.includes(k);
       const sx = chipBaseX + (i % 2) * 76;
-      const sy = TRAY_RECT.y + 13 + Math.floor(i / 2) * 26;
-      fillRoundRect(
-        sx,
-        sy,
-        66,
-        21,
-        6,
-        active ? "#DFF2DE" : "#F2E9DB",
-        active ? "#2E7D45" : "#CEB99C",
-        active ? 1.8 : 1.2
-      );
+      const sy = tray.position.y + 13 + Math.floor(i / 2) * 26;
+      fillRoundRect(sx, sy, 66, 21, 6, active ? "#DFF2DE" : "#F2E9DB", active ? "#2E7D45" : "#CEB99C", active ? 1.8 : 1.2);
       drawIngredientIcon(sx + 14, sy + 10.5, k, 6.2);
       ctx.fillStyle = active ? "#245F36" : "#8F7A62";
       ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "left";
       ctx.fillText(INGREDIENT_META[k].label, sx + 26, sy + 14);
     }
+
+    if (tray.state === "completed") {
+      drawCheckBadge(tray.position.x + tray.shape.w - 4, tray.position.y + 4, 8.5, "#2E8547");
+    }
     ctx.restore();
 
-    // Clear / Dump button
-    const dumpHovered = pointer.hoverId === "dump";
-    const canDump = state.tray.length > 0;
+    // 3. Clear Button object (distinct idle / selected / completed states)
+    const clearBtn = state.objects.clearButton;
+    const clearPal = getStatePalette(clearBtn.state);
+    if (clearBtn.state !== "idle") drawStateHalo(clearBtn.position.x, clearBtn.position.y, clearBtn.shape.w, clearBtn.shape.h, clearBtn.shape.r, clearBtn.state);
     fillRoundRect(
-      DUMP_BTN.x,
-      DUMP_BTN.y,
-      DUMP_BTN.w,
-      DUMP_BTN.h,
-      10,
-      canDump ? (dumpHovered ? "#E2665A" : "#C94A40") : "#654733",
-      canDump ? "#FFF0EB" : "#8F6E56",
-      2
+      clearBtn.position.x,
+      clearBtn.position.y,
+      clearBtn.shape.w,
+      clearBtn.shape.h,
+      clearBtn.shape.r,
+      clearBtn.state === "completed" ? "#2E8547" : clearBtn.state === "selected" ? "#D64E43" : "#654733",
+      clearBtn.state === "idle" ? "#8F6E56" : clearBtn.state === "completed" ? "#C5F2C6" : clearPal.border,
+      clearBtn.state === "idle" ? 1.8 : 2.8
     );
-    ctx.fillStyle = canDump ? "#FFFFFF" : "#C1AC9A";
-    ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = clearBtn.state === "idle" ? "#C1AC9A" : "#FFFFFF";
+    ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("CLEAR", DUMP_BTN.x + DUMP_BTN.w * 0.5, DUMP_BTN.y + 22);
-    ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
-    ctx.fillText("[X]", DUMP_BTN.x + DUMP_BTN.w * 0.5, DUMP_BTN.y + 37);
+    ctx.fillText(clearBtn.state === "completed" ? "DONE" : "CLEAR", clearBtn.position.x + clearBtn.shape.w * 0.5, clearBtn.position.y + 22);
+    ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
+    ctx.fillText(clearBtn.state === "completed" ? "✓" : "[X]", clearBtn.position.x + clearBtn.shape.w * 0.5, clearBtn.position.y + 37);
 
-    // Right counter live guidance card
-    const matchCount = state.customers.filter(
-      (c) => c && state.tray.length > 0 && arraysMatchSet(state.tray, c.recipe.ingredients)
-    ).length;
+    // Right status guidance card
+    const matchCount = state.customers.filter((c) => c && items.length > 0 && arraysMatchSet(items, c.recipe.ingredients)).length;
     fillRoundRect(
       STATUS_CARD.x,
       STATUS_CARD.y,
@@ -1687,11 +1753,7 @@
     ctx.textAlign = "left";
     ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
     ctx.fillStyle = matchCount > 0 ? "#D8F6D5" : "#D9B98A";
-    ctx.fillText(
-      matchCount > 0 ? "READY TO SERVE" : state.isTraining ? "PRACTICE GOAL" : "ORDER QUEUE",
-      STATUS_CARD.x + 12,
-      STATUS_CARD.y + 17
-    );
+    ctx.fillText(matchCount > 0 ? "READY TO SERVE" : state.isTraining ? "PRACTICE GOAL" : "ORDER QUEUE", STATUS_CARD.x + 12, STATUS_CARD.y + 17);
     ctx.font = "bold 11.5px 'Trebuchet MS', sans-serif";
     ctx.fillStyle = "#FFF7E8";
     const activeCustomers = state.customers.filter(Boolean).length;
@@ -1706,145 +1768,128 @@
   }
 
   function drawStations() {
-    for (const s of STATIONS) {
-      const meta = INGREDIENT_META[s.key];
-      const st = state.stationState[s.key];
-      const stock = state.stock[s.key];
-      const stockRatio = stock / meta.maxStock;
-      const hovered = pointer.hoverId === `station-${s.key}`;
-      const restockHovered = pointer.hoverId === `restock-${s.key}`;
+    for (const key of INGREDIENT_ORDER) {
+      const meta = INGREDIENT_META[key];
+      const st = getStation(key);
+      const rb = getRestockBtn(key);
+      const stPal = getStatePalette(st.state);
+      const rbPal = getStatePalette(rb.state);
+
+      const stockRatio = st.stock / meta.maxStock;
       const shakeX = st.shake > 0 ? Math.sin(worldTime * 55) * 5 : 0;
-      const pulseLift = st.pulse > 0 ? Math.sin(st.pulse * Math.PI) * 4 : 0;
+      const pulseLift = st.pulse > 0 ? Math.sin(st.pulse * Math.PI) * 4 : st.state === "selected" ? 2 : 0;
 
-      const x = s.x + shakeX;
-      const y = s.y - pulseLift;
+      const x = st.position.x + shakeX;
+      const y = st.position.y - pulseLift;
 
-      // Grounded drop shadow
-      fillRoundRect(x + 2, y + 5, s.w, s.h, 13, "rgba(12, 6, 3, 0.42)");
+      // Halo for selected / completed states
+      if (st.state !== "idle") drawStateHalo(x, y, st.shape.w, st.shape.h, st.shape.r, st.state);
+      fillRoundRect(x + 2, y + 5, st.shape.w, st.shape.h, st.shape.r, "rgba(12, 6, 3, 0.42)");
 
-      // Highlight Beans gently while first-interaction hint is active
-      const firstTarget = state.isTraining && state.firstHintActive && s.key === "beans";
-      const restockTarget = state.isTraining && state.trainingStep === 3 && s.key === "beans";
-
-      let border = hovered ? "#F5BE55" : "#D4AF7A";
-      let borderW = 2.8;
-      if (firstTarget || restockTarget) {
-        border = Math.sin(worldTime * 6) > 0 ? "#FFD166" : "#E59824";
-        borderW = 3.8;
-      } else if (stock === 0 && st.mode === "idle") {
-        border = Math.sin(worldTime * 7) > 0 ? "#E3534A" : "#B8352E";
-      } else if (st.mode === "brewing") {
-        border = "#5CB472";
-      } else if (st.mode === "restocking") {
-        border = "#E8A23E";
+      let bgTop = "#FFF8EC";
+      let bgBot = "#ECD7B8";
+      if (st.state === "selected") {
+        bgTop = "#FFFFFF";
+        bgBot = "#FBE9C0";
+      } else if (st.state === "completed") {
+        bgTop = "#F1FBF0";
+        bgBot = "#D2ECD0";
       }
 
-      const bgGrad = ctx.createLinearGradient(x, y, x, y + s.h);
-      bgGrad.addColorStop(0, hovered || firstTarget ? "#FFFFFF" : "#FFF8EC");
-      bgGrad.addColorStop(1, "#ECD7B8");
-      fillRoundRect(x, y, s.w, s.h, 13, bgGrad, border, borderW);
+      const bgGrad = ctx.createLinearGradient(x, y, x, y + st.shape.h);
+      bgGrad.addColorStop(0, bgTop);
+      bgGrad.addColorStop(1, bgBot);
+
+      const border = st.stock === 0 && st.actionMode === "none" && st.state === "idle"
+        ? (Math.sin(worldTime * 7) > 0 ? "#E3534A" : "#B8352E")
+        : stPal.border;
+      fillRoundRect(x, y, st.shape.w, st.shape.h, st.shape.r, bgGrad, border, stPal.borderWidth);
 
       // Station icon badge
-      fillRoundRect(x + 10, y + 11, 52, 52, 10, "#382216", "#8C6340", 2);
-      drawStationIllustration(x + 36, y + 37, s.key, st.mode === "brewing" ? st.progress : 0);
+      fillRoundRect(x + 10, y + 11, 52, 52, 10, st.state === "completed" ? "#265232" : "#382216", "#8C6340", 2);
+      drawStationIllustration(x + 36, y + 37, key, st.actionMode === "brewing" ? st.progress : 0);
 
       // Key badge
-      fillRoundRect(x + s.w - 30, y + 9, 21, 18, 5, "#3E2414");
+      fillRoundRect(x + st.shape.w - 30, y + 9, 21, 18, 5, st.state === "selected" ? "#C27C10" : st.state === "completed" ? "#2E8547" : "#3E2414");
       ctx.fillStyle = "#FFF5E0";
       ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(meta.stationKey, x + s.w - 19.5, y + 21.5);
+      ctx.fillText(meta.stationKey, x + st.shape.w - 19.5, y + 21.5);
 
       ctx.textAlign = "left";
       ctx.fillStyle = "#2E1A0E";
       ctx.font = "bold 15px 'Trebuchet MS', sans-serif";
       ctx.fillText(meta.label, x + 72, y + 25);
 
-      const stockColor = stock === 0 ? "#C94C44" : stock <= 2 ? "#C87918" : "#2E7A42";
+      const stockColor = st.stock === 0 ? "#C94C44" : st.stock <= 2 ? "#C87918" : "#2E7A42";
       ctx.fillStyle = stockColor;
       ctx.font = "bold 11.5px 'Trebuchet MS', sans-serif";
-      ctx.fillText(stock === 0 ? "EMPTY!" : `${stock}/${meta.maxStock} left`, x + 72, y + 43);
+      ctx.fillText(st.stock === 0 ? "EMPTY!" : `${st.stock}/${meta.maxStock} left`, x + 72, y + 43);
 
-      // Stock bar
       fillRoundRect(x + 72, y + 50, 138, 9, 4.5, "#D9C6AB");
-      if (stockRatio > 0) {
-        fillRoundRect(x + 72, y + 50, Math.max(7, 138 * stockRatio), 9, 4.5, stockColor);
-      }
+      if (stockRatio > 0) fillRoundRect(x + 72, y + 50, Math.max(7, 138 * stockRatio), 9, 4.5, stockColor);
 
-      if (st.mode === "brewing" || st.mode === "restocking") {
+      if (st.actionMode === "brewing" || st.actionMode === "restocking") {
         const px = x + 10;
         const py = y + 71;
-        const pw = s.w - 20;
+        const pw = st.shape.w - 20;
         fillRoundRect(px, py, pw, 22, 8, "#D8C3A4");
-        fillRoundRect(
-          px,
-          py,
-          Math.max(10, pw * Math.min(1, st.progress)),
-          22,
-          8,
-          st.mode === "brewing" ? "#3D9154" : "#DE942B"
-        );
+        fillRoundRect(px, py, Math.max(10, pw * Math.min(1, st.progress)), 22, 8, st.actionMode === "brewing" ? "#3D9154" : "#DE942B");
         ctx.fillStyle = "#FFFDF8";
         ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(
-          st.mode === "brewing" ? `Preparing ${meta.label}...` : `Restocking ${meta.label}...`,
-          px + pw * 0.5,
-          py + 15
-        );
+        ctx.fillText(st.actionMode === "brewing" ? `Preparing ${meta.label}...` : `Restocking ${meta.label}...`, px + pw * 0.5, py + 15);
       } else {
         ctx.textAlign = "left";
-        ctx.fillStyle = stock === 0 ? "#B8352E" : "#5D4029";
+        ctx.fillStyle = st.state === "completed" ? "#266B38" : st.stock === 0 ? "#B8352E" : "#5D4029";
         ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
-        ctx.fillText(stock === 0 ? "Restock →" : `Prep (${meta.prepTime.toFixed(1)}s)`, x + 12, y + 86);
-
-        const canRestock = stock < meta.maxStock;
-        const rx = s.restock.x + shakeX;
-        const ry = s.restock.y - pulseLift;
-        fillRoundRect(
-          rx,
-          ry,
-          s.restock.w,
-          s.restock.h,
-          7,
-          canRestock
-            ? restockHovered
-              ? "#F0AD3B"
-              : stock === 0 || restockTarget
-              ? "#D9564A"
-              : "#C98524"
-            : "#BCA78E",
-          canRestock ? "#FFF5DE" : "#D6C4AD",
-          1.5
-        );
-        ctx.fillStyle = "#FFFDF8";
-        ctx.font = "bold 9.6px 'Trebuchet MS', sans-serif";
-        ctx.textAlign = "center";
         ctx.fillText(
-          state.isTraining ? `Restock Free [${meta.restockKey}]` : `Restock $${meta.restockCost} [${meta.restockKey}]`,
-          rx + s.restock.w * 0.5,
-          ry + 15
+          st.state === "completed" ? "Ready ✓" : st.stock === 0 ? "Restock →" : `Prep (${meta.prepTime.toFixed(1)}s)`,
+          x + 12,
+          y + 86
         );
+
+        // Restock button object with distinct idle / selected / completed styling
+        const rx = rb.position.x + shakeX;
+        const ry = rb.position.y - pulseLift;
+        const fillCol = rb.state === "completed"
+          ? "#2E8547"
+          : rb.state === "selected"
+          ? "#E99B24"
+          : st.stock === 0
+          ? "#D9564A"
+          : "#C98524";
+        fillRoundRect(rx, ry, rb.shape.w, rb.shape.h, rb.shape.r, fillCol, rb.state === "idle" ? "#FFF5DE" : rbPal.border, rb.state === "idle" ? 1.4 : 2.2);
+        ctx.fillStyle = "#FFFDF8";
+        ctx.font = "bold 9.4px 'Trebuchet MS', sans-serif";
+        ctx.textAlign = "center";
+        const rbLabel = rb.state === "completed"
+          ? "Full ✓"
+          : state.isTraining
+          ? `Restock Free [${meta.restockKey}]`
+          : `Restock $${meta.restockCost} [${meta.restockKey}]`;
+        ctx.fillText(rbLabel, rx + rb.shape.w * 0.5, ry + 15);
+      }
+
+      if (st.state === "completed") {
+        drawCheckBadge(x + st.shape.w - 4, y + 4, 8.5, "#2E8547");
       }
     }
   }
 
-  // Short first-interaction hint removed permanently after Beans finishes preparing
   function drawFirstInteractionHint() {
     if (!state.isTraining || !state.firstHintActive) return;
-    const s = STATIONS[0];
+    const s = getStation("beans");
     const bounce = Math.sin(worldTime * 6) * 4;
-    const cx = s.x + s.w * 0.5;
+    const cx = s.position.x + s.shape.w * 0.5;
     const bw = 152;
     const bh = 28;
     const bx = cx - bw * 0.5;
-    const by = s.y - 39 + bounce;
+    const by = s.position.y - 40 + bounce;
 
-    // Grounded badge
     fillRoundRect(bx + 1, by + 3, bw, bh, 14, "rgba(18, 9, 4, 0.36)");
     fillRoundRect(bx, by, bw, bh, 14, "#311C10", "#FFD166", 2.4);
 
-    // Downward pointer arrow
     ctx.fillStyle = "#FFD166";
     ctx.beginPath();
     ctx.moveTo(cx - 7, by + bh - 1);
@@ -1916,7 +1961,6 @@
     ctx.fillStyle = "#D99B38";
     ctx.fillRect(0, 46.5, W, 2);
 
-    // 1. Timer OR calm No-Timer Training indicator
     if (!state.hazardsActive) {
       fillRoundRect(14, 7, 186, 34, 9, "#2D4F35", "#7FC488", 1.8);
       ctx.textAlign = "left";
@@ -1926,7 +1970,6 @@
       ctx.fillStyle = "#A9DAA9";
       ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
       ctx.fillText(`TRAINING · ${Math.min(3, state.trainingStep + 1)}/3`, 28, 36);
-      // 3 calm step pips
       for (let i = 0; i < 3; i += 1) {
         const done = state.trainingStep > i || (i === 0 && state.firstHintCleared);
         ctx.fillStyle = done ? "#9AE89C" : "rgba(255, 255, 255, 0.25)";
@@ -1950,7 +1993,6 @@
       ctx.fillText(getShiftPhase(state.elapsed).toUpperCase(), 108, 28.5);
     }
 
-    // 2. Profit / Revenue
     const net = state.revenue - state.restockSpent;
     fillRoundRect(210, 7, 188, 34, 9, "#4A2F1E", "#7D5636", 1.5);
     ctx.fillStyle = "#D9B98A";
@@ -1965,7 +2007,6 @@
     ctx.fillText(`REV $${state.revenue}`, 386, 28.5);
     ctx.textAlign = "left";
 
-    // 3. Served / Missed / Streak
     fillRoundRect(408, 7, 204, 34, 9, "#4A2F1E", "#7D5636", 1.5);
     ctx.fillStyle = "#D9B98A";
     ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
@@ -1985,7 +2026,6 @@
       ctx.textAlign = "left";
     }
 
-    // 4. Satisfaction meter
     const sat = Math.max(0, Math.min(100, state.satisfaction));
     const satColor = sat >= 60 ? "#5DB572" : sat >= 32 ? "#E8A73A" : "#D95149";
     fillRoundRect(622, 7, 324, 34, 9, "#4A2F1E", "#7D5636", 1.5);
@@ -1998,9 +2038,7 @@
     ctx.fillText(`${Math.round(sat)}%`, 933, 20);
 
     fillRoundRect(635, 25, 298, 9, 4.5, "#2C1A10");
-    if (sat > 0) {
-      fillRoundRect(635, 25, Math.max(8, 298 * (sat / 100)), 9, 4.5, satColor);
-    }
+    if (sat > 0) fillRoundRect(635, 25, Math.max(8, 298 * (sat / 100)), 9, 4.5, satColor);
   }
 
   function drawBottomRecipeStrip() {
@@ -2016,21 +2054,10 @@
 
     for (let i = 0; i < RECIPES.length; i += 1) {
       const r = RECIPES[i];
-      const unlocked = state.hazardsActive
-        ? state.elapsed >= r.unlockAt
-        : mode === "title" || r.trainingAllowed;
+      const unlocked = state.hazardsActive ? state.elapsed >= r.unlockAt : mode === "title" || r.trainingAllowed;
       const rx = startX + i * (cardW + gap);
 
-      fillRoundRect(
-        rx,
-        y,
-        cardW,
-        40,
-        8,
-        unlocked ? "#553622" : "#27170E",
-        unlocked ? "#A37B4E" : "#442D1E",
-        1.2
-      );
+      fillRoundRect(rx, y, cardW, 40, 8, unlocked ? "#553622" : "#27170E", unlocked ? "#A37B4E" : "#442D1E", 1.2);
 
       ctx.textAlign = "left";
       ctx.font = "bold 9.8px 'Trebuchet MS', sans-serif";
@@ -2039,11 +2066,7 @@
 
       ctx.textAlign = "right";
       ctx.fillStyle = unlocked ? "#9DE0A0" : "#6E5846";
-      ctx.fillText(
-        unlocked ? `$${r.price}` : state.hazardsActive ? `${r.unlockAt}s` : "Shift",
-        rx + cardW - 7,
-        y + 15
-      );
+      ctx.fillText(unlocked ? `$${r.price}` : state.hazardsActive ? `${r.unlockAt}s` : "Shift", rx + cardW - 7, y + 15);
 
       let dx = rx + 12;
       for (const ing of r.ingredients) {
@@ -2132,7 +2155,6 @@
     }
   }
 
-  // Single requestAnimationFrame loop driving simulation and rendering
   function loop(timestamp) {
     if (!lastTimestamp) lastTimestamp = timestamp;
     const rawDt = (timestamp - lastTimestamp) / 1000;
@@ -2159,63 +2181,81 @@
 
     if (!isActiveInteractionMode()) {
       canvas.style.cursor = "default";
+      syncObjectStates();
       return;
     }
 
-    for (const s of STATIONS) {
-      if (state.stationState[s.key].mode === "idle" && hitRect(px, py, s.restock)) {
-        pointer.hoverId = `restock-${s.key}`;
-        canvas.style.cursor = state.stock[s.key] < INGREDIENT_META[s.key].maxStock ? "pointer" : "default";
+    for (const key of INGREDIENT_ORDER) {
+      const st = getStation(key);
+      const rb = getRestockBtn(key);
+      if (st.actionMode === "none" && hitTest(rb, px, py)) {
+        pointer.hoverId = rb.id;
+        canvas.style.cursor = st.stock < INGREDIENT_META[key].maxStock ? "pointer" : "default";
+        syncObjectStates();
         return;
       }
-      if (hitRect(px, py, s)) {
-        pointer.hoverId = `station-${s.key}`;
+      if (hitTest(st, px, py)) {
+        pointer.hoverId = st.id;
         canvas.style.cursor = "pointer";
+        syncObjectStates();
         return;
       }
     }
 
-    if (hitRect(px, py, DUMP_BTN) && state.tray.length > 0) {
-      pointer.hoverId = "dump";
+    if (hitTest(state.objects.clearButton, px, py) && trayItems().length > 0) {
+      pointer.hoverId = state.objects.clearButton.id;
       canvas.style.cursor = "pointer";
+      syncObjectStates();
       return;
     }
 
-    for (const slot of CUSTOMER_SLOTS) {
-      if (!state.customers[slot.index]) continue;
-      if (hitRect(px, py, slot.hitBox)) {
-        pointer.hoverId = `customer-${slot.index}`;
+    if (hitTest(state.objects.tipJar, px, py)) {
+      pointer.hoverId = state.objects.tipJar.id;
+      canvas.style.cursor = "default";
+      syncObjectStates();
+      return;
+    }
+
+    for (let i = 0; i < MAX_SLOTS; i += 1) {
+      if (!state.customers[i]) continue;
+      const custObj = getCustomerObj(i);
+      if (hitTest(custObj, px, py)) {
+        pointer.hoverId = custObj.id;
         canvas.style.cursor = "pointer";
+        syncObjectStates();
         return;
       }
     }
 
     canvas.style.cursor = "default";
+    syncObjectStates();
   }
 
   function handleCanvasClick(px, py) {
     if (!isActiveInteractionMode()) return;
 
-    for (const s of STATIONS) {
-      if (state.stationState[s.key].mode === "idle" && hitRect(px, py, s.restock)) {
-        triggerRestock(s.key);
+    for (const key of INGREDIENT_ORDER) {
+      const st = getStation(key);
+      const rb = getRestockBtn(key);
+      if (st.actionMode === "none" && hitTest(rb, px, py)) {
+        triggerRestock(key);
         return;
       }
-      if (hitRect(px, py, s)) {
-        triggerStation(s.key);
+      if (hitTest(st, px, py)) {
+        triggerStation(key);
         return;
       }
     }
 
-    if (hitRect(px, py, DUMP_BTN)) {
+    if (hitTest(state.objects.clearButton, px, py)) {
       dumpTray();
       return;
     }
 
-    for (const slot of CUSTOMER_SLOTS) {
-      if (!state.customers[slot.index]) continue;
-      if (hitRect(px, py, slot.hitBox)) {
-        tryServeCustomer(slot.index);
+    for (let i = 0; i < MAX_SLOTS; i += 1) {
+      if (!state.customers[i]) continue;
+      if (hitTest(getCustomerObj(i), px, py)) {
+        tryServeCustomer(i);
         return;
       }
     }
@@ -2233,6 +2273,7 @@
     pointer.hoverId = null;
     updateCoordReadout(-1, -1, false);
     canvas.style.cursor = "default";
+    syncObjectStates();
   });
 
   canvas.addEventListener("pointerdown", (e) => {
