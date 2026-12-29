@@ -328,6 +328,20 @@
     };
   }
 
+  // Pure comparison keeping expected order strictly separate from player attempt
+  function evaluateAttempt(expectedOrder, attemptItems) {
+    const expected = Array.isArray(expectedOrder) ? expectedOrder : [];
+    const attempt = Array.isArray(attemptItems) ? attemptItems : [];
+    const missing = expected.filter((item) => !attempt.includes(item));
+    const extra = attempt.filter((item) => !expected.includes(item));
+    return {
+      exactMatch: expected.length > 0 && missing.length === 0 && extra.length === 0,
+      missing,
+      extra,
+      matchedCount: expected.length - missing.length
+    };
+  }
+
   window.CafeObjects = {
     INGREDIENT_META,
     INGREDIENT_ORDER,
@@ -338,6 +352,7 @@
     hitTest,
     snapshotObject,
     snapshotRegistry,
-    getStatePalette
+    getStatePalette,
+    evaluateAttempt
   };
 })();

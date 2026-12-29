@@ -12,7 +12,8 @@
     createInteractiveRegistry,
     resetRegistry,
     hitTest,
-    getStatePalette
+    getStatePalette,
+    evaluateAttempt
   } = CafeObjects;
 
   const canvas = document.getElementById("game-canvas");
@@ -160,12 +161,43 @@
   let dpr = 1;
 
   const pointer = { x: -1, y: -1, inside: false, hoverId: null };
+  const heldKeys = new Set();
+  const heldPointers = new Set();
+
+  // Single canonical action map shared by keyboard and pointer inputs
+  const KEY_TO_ACTION = Object.freeze({
+    "1": { type: "PREP", key: "beans" },
+    "2": { type: "PREP", key: "milk" },
+    "3": { type: "PREP", key: "syrup" },
+    "4": { type: "PREP", key: "pastry" },
+    q: { type: "RESTOCK", key: "beans" },
+    w: { type: "RESTOCK", key: "milk" },
+    e: { type: "RESTOCK", key: "syrup" },
+    t: { type: "RESTOCK", key: "pastry" },
+    a: { type: "SERVE", index: 0 },
+    s: { type: "SERVE", index: 1 },
+    d: { type: "SERVE", index: 2 },
+    f: { type: "SERVE", index: 3 },
+    x: { type: "CLEAR_TRAY" },
+    backspace: { type: "CLEAR_TRAY" },
+    p: { type: "PAUSE_TOGGLE" },
+    escape: { type: "PAUSE_TOGGLE" },
+    r: { type: "RETRY" },
+    m: { type: "MUTE_TOGGLE" }
+  });
+
   const state = createFreshState(false);
 
   function createFreshState(isTraining) {
     const objects = createInteractiveRegistry(isTraining);
     return {
       objects,
+      // Player attempt is strictly separate from immutable customer.expectedOrder
+      playerAttempt: {
+        items: [],
+        lastAction: null,
+        lastSource: null
+      },
       isTraining,
       hazardsActive: !isTraining,
       trainingStep: 0, // 0: Espresso, 1: Serve, 2: Latte, 3: Restock Beans
@@ -198,6 +230,10 @@
     };
   }
 
+  function syncTrayFromAttempt() {
+    state.objects.prepTray.items = [...state.playerAttempt.items];
+  }
+
   function getStation(key) {
     return state.objects.byId[`station-${key}`];
   }
@@ -211,7 +247,7 @@
   }
 
   function trayItems() {
-    return state.objects.prepTray.items;
+    return state.playerAttempt.items;
   }
 
   function isActiveInteractionMode() {
@@ -220,9 +256,10 @@
 
   // Recomputes every interactive object's idle / selected / completed state consistently
   function syncObjectStates() {
+    syncTrayFromAttempt();
     const items = trayItems();
     const matchCount = state.customers.filter(
-      (c) => c && items.length > 0 && arraysMatchSet(items, c.recipe.ingredients)
+      (c) => c && items.length > 0 && evaluateAttempt(c.expectedOrder, items).exactMatch
     ).length;
 
     // 1. Stations & Restock buttons
@@ -286,7 +323,7 @@
       custObj.occupied = Boolean(cust);
       if (custObj.completedTimer > 0) {
         custObj.state = "completed";
-      } else if (cust && ((items.length > 0 && arraysMatchSet(items, cust.recipe.ingredients)) || pointer.hoverId === custObj.id)) {
+      } else if (cust && ((items.length > 0 && evaluateAttempt(cust.expectedOrder, items).exactMatch) || pointer.hoverId === custObj.id)) {
         custObj.state = "selected";
       } else {
         custObj.state = "idle";
@@ -307,25 +344,24 @@
 
   function syncInstructionsBar() {
     if (!instructionsText) return;
-    if (mode === "training") {
-      instructionsText.innerHTML =
-        '<span><strong>Training:</strong> No timer · No walkouts</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>States:</strong> Cream = Idle · Gold = Selected · Green ✓ = Done</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>Keys:</strong> 1–4 · Q/W/E/T · A/S/D/F</span>';
-    } else {
-      instructionsText.innerHTML =
-        '<span><strong>Prep:</strong> 1–4</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>Restock:</strong> Q/W/E/T</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>Serve:</strong> A/S/D/F</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>Clear:</strong> X</span>' +
-        '<span class="sep">·</span>' +
-        '<span><strong>States:</strong> Idle · Gold = Selected · Green ✓ = Done</span>';
-    }
+    const prefix = mode === "training"
+      ? '<span><strong>Training (No Timer)</strong></span><span class="sep">·</span>'
+      : "";
+    instructionsText.innerHTML =
+      prefix +
+      '<span><kbd class="kbd">1–4</kbd> Prep</span>' +
+      '<span class="sep">·</span>' +
+      '<span><kbd class="kbd">Q/W/E/T</kbd> Restock</span>' +
+      '<span class="sep">·</span>' +
+      '<span><kbd class="kbd">A/S/D/F</kbd> Serve</span>' +
+      '<span class="sep">·</span>' +
+      '<span><kbd class="kbd">X</kbd> Clear</span>' +
+      '<span class="sep">·</span>' +
+      '<span><kbd class="kbd">P</kbd> Pause</span>' +
+      '<span class="sep">·</span>' +
+      '<span><kbd class="kbd">R</kbd> Retry</span>' +
+      '<span class="sep">·</span>' +
+      '<span><kbd class="kbd">M</kbd> Sound</span>';
   }
 
   function fitCanvasToWindow() {
@@ -456,6 +492,8 @@
     return {
       slotIndex,
       recipe,
+      // Immutable expected sequence — never aliased or mutated by playerAttempt
+      expectedOrder: Object.freeze([...recipe.ingredients]),
       patience: maxPatience,
       maxPatience,
       skin: SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)],
@@ -563,8 +601,9 @@
   function dumpTray() {
     const tray = state.objects.prepTray;
     const clearBtn = state.objects.clearButton;
-    if (!isActiveInteractionMode() || tray.items.length === 0) return;
-    tray.items = [];
+    if (!isActiveInteractionMode() || state.playerAttempt.items.length === 0) return;
+    state.playerAttempt.items = [];
+    syncTrayFromAttempt();
     tray.shake = 0.24;
     tray.state = "idle";
     clearBtn.completedTimer = 0.85;
@@ -583,14 +622,16 @@
     const cx = custObj.meta.centerX;
     if (!cust) return;
 
-    if (tray.items.length === 0) {
+    const attempt = state.playerAttempt.items;
+    if (attempt.length === 0) {
       cust.shake = 0.2;
       audio.error();
       spawnFloatingText(cx, 96, "Prep first!", "#9C4221", 13.5);
       return;
     }
 
-    if (!arraysMatchSet(tray.items, cust.recipe.ingredients)) {
+    const evaluation = evaluateAttempt(cust.expectedOrder, attempt);
+    if (!evaluation.exactMatch) {
       cust.shake = 0.3;
       if (state.hazardsActive) {
         cust.patience = Math.max(0.5, cust.patience - 2.4);
@@ -620,7 +661,8 @@
       state.satisfaction = 100;
     }
 
-    tray.items = [];
+    state.playerAttempt.items = [];
+    syncTrayFromAttempt();
     tray.pop = 1;
     tray.completedTimer = 0.7;
     tray.state = "completed";
@@ -852,8 +894,9 @@
           st.progress = 0;
           st.pulse = 1;
           st.completedTimer = 1.0;
-          if (!state.objects.prepTray.items.includes(key)) {
-            state.objects.prepTray.items.push(key);
+          if (!state.playerAttempt.items.includes(key)) {
+            state.playerAttempt.items.push(key);
+            syncTrayFromAttempt();
             state.objects.prepTray.pop = 0.85;
           }
           audio.stationDone(key);
@@ -1236,7 +1279,7 @@
     const baseY = 276 + slideY + bob;
 
     const ratio = state.hazardsActive ? Math.max(0, cust.patience / cust.maxPatience) : 1;
-    const matchesTray = trayItems().length > 0 && arraysMatchSet(trayItems(), cust.recipe.ingredients);
+    const matchesTray = trayItems().length > 0 && evaluateAttempt(cust.expectedOrder, trayItems()).exactMatch;
 
     if (custObj.state === "selected") {
       const pulse = 0.55 + Math.sin(worldTime * 7) * 0.25;
@@ -1418,7 +1461,7 @@
     ctx.fillStyle = "#2D7A41";
     ctx.fillText(`$${cust.recipe.price}`, bx + bw - 9, by + 18);
 
-    const ings = cust.recipe.ingredients;
+    const ings = cust.expectedOrder;
     const pillW = 31;
     const gap = 5;
     const totalW = ings.length * pillW + (ings.length - 1) * gap;
@@ -1436,12 +1479,19 @@
     const barColor = !state.hazardsActive ? "#4C9A63" : ratio >= 0.55 ? "#4C9A63" : ratio >= 0.28 ? "#E09F3E" : "#D14949";
     if (ratio > 0) fillRoundRect(barX, barY, Math.max(6, barW * ratio), 8, 4, barColor);
 
+    // Always display customer serve binding chip (emphasized when ready to serve)
     if (matchesTray) {
       fillRoundRect(cx - 42, by - 12, 84, 17, 8.5, "#E0961E", "#3B2316", 1.8);
       ctx.fillStyle = "#FFFDF7";
       ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(`SERVE [${custObj.meta.key}]`, cx, by);
+    } else {
+      fillRoundRect(cx - 18, by - 10, 36, 15, 7.5, "#4E3220", "#D9B98A", 1.2);
+      ctx.fillStyle = "#FFF4DC";
+      ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(`[${custObj.meta.key}]`, cx, by + 1);
     }
   }
 
@@ -2231,34 +2281,86 @@
     syncObjectStates();
   }
 
-  function handleCanvasClick(px, py) {
-    if (!isActiveInteractionMode()) return;
+  // Both keyboard and pointer map to the exact same action dispatcher
+  function dispatchAction(action, source) {
+    if (!action) return false;
+    state.playerAttempt.lastAction = action.type;
+    state.playerAttempt.lastSource = source;
+
+    switch (action.type) {
+      case "MUTE_TOGGLE":
+        toggleMute();
+        return true;
+      case "PAUSE_TOGGLE":
+        if (mode === "playing" || mode === "paused") togglePause();
+        return true;
+      case "RETRY":
+        if (mode === "training" || mode === "training_done" || mode === "playing" || mode === "paused" || mode === "gameover") {
+          retryCurrentMode();
+        }
+        return true;
+      case "START":
+        if (mode === "title") startTraining();
+        else if (mode === "training_done") startShift();
+        return true;
+      case "PREP":
+        if (isActiveInteractionMode()) triggerStation(action.key);
+        return true;
+      case "RESTOCK":
+        if (isActiveInteractionMode()) triggerRestock(action.key);
+        return true;
+      case "SERVE":
+        if (isActiveInteractionMode()) tryServeCustomer(action.index);
+        return true;
+      case "CLEAR_TRAY":
+        if (isActiveInteractionMode()) dumpTray();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  function resolvePointerAction(px, py) {
+    if (!isActiveInteractionMode()) return null;
 
     for (const key of INGREDIENT_ORDER) {
       const st = getStation(key);
       const rb = getRestockBtn(key);
       if (st.actionMode === "none" && hitTest(rb, px, py)) {
-        triggerRestock(key);
-        return;
+        return { type: "RESTOCK", key };
       }
       if (hitTest(st, px, py)) {
-        triggerStation(key);
-        return;
+        return { type: "PREP", key };
       }
     }
 
     if (hitTest(state.objects.clearButton, px, py)) {
-      dumpTray();
-      return;
+      return { type: "CLEAR_TRAY" };
     }
 
     for (let i = 0; i < MAX_SLOTS; i += 1) {
       if (!state.customers[i]) continue;
       if (hitTest(getCustomerObj(i), px, py)) {
-        tryServeCustomer(i);
-        return;
+        return { type: "SERVE", index: i };
       }
     }
+
+    return null;
+  }
+
+  function clearHeldInput() {
+    heldKeys.clear();
+    heldPointers.clear();
+    pointer.inside = false;
+    pointer.hoverId = null;
+    updateCoordReadout(-1, -1, false);
+    canvas.style.cursor = "default";
+    syncObjectStates();
+  }
+
+  function handleCanvasClick(px, py) {
+    const action = resolvePointerAction(px, py);
+    if (action) dispatchAction(action, "pointer");
   }
 
   canvas.addEventListener("pointermove", (e) => {
@@ -2277,54 +2379,54 @@
   });
 
   canvas.addEventListener("pointerdown", (e) => {
+    const pid = e.pointerId !== undefined ? e.pointerId : 0;
+    if (heldPointers.has(pid)) return;
+    heldPointers.add(pid);
     const { x, y } = toLogicalCoords(e.clientX, e.clientY);
     updateCoordReadout(x, y, true);
     updateHover(x, y);
     handleCanvasClick(x, y);
   });
 
+  window.addEventListener("pointerup", (e) => {
+    const pid = e.pointerId !== undefined ? e.pointerId : 0;
+    heldPointers.delete(pid);
+  });
+
+  window.addEventListener("pointercancel", (e) => {
+    const pid = e.pointerId !== undefined ? e.pointerId : 0;
+    heldPointers.delete(pid);
+  });
+
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
+    // Ignore auto-repeat / already-held key so one press equals one action
+    if (e.repeat || heldKeys.has(k)) return;
 
-    if (k === "m") {
-      toggleMute();
-      return;
-    }
-
-    if (mode === "title" && (k === "enter" || k === " ")) {
+    if ((mode === "title" || mode === "training_done") && (k === "enter" || k === " ")) {
       e.preventDefault();
-      startTraining();
+      heldKeys.add(k);
+      dispatchAction({ type: "START" }, "keyboard");
       return;
     }
 
-    if (k === "p" || k === "escape") {
-      if (mode === "playing" || mode === "paused") {
-        e.preventDefault();
-        togglePause();
-      }
-      return;
+    const action = KEY_TO_ACTION[k];
+    if (!action) return;
+
+    if (k === "p" || k === "escape" || k === "backspace") {
+      e.preventDefault();
     }
+    heldKeys.add(k);
+    dispatchAction(action, "keyboard");
+  });
 
-    if (k === "r" && (mode === "training" || mode === "training_done" || mode === "playing" || mode === "paused" || mode === "gameover")) {
-      retryCurrentMode();
-      return;
-    }
+  window.addEventListener("keyup", (e) => {
+    heldKeys.delete(e.key.toLowerCase());
+  });
 
-    if (!isActiveInteractionMode()) return;
-
-    if (k === "1") triggerStation("beans");
-    else if (k === "2") triggerStation("milk");
-    else if (k === "3") triggerStation("syrup");
-    else if (k === "4") triggerStation("pastry");
-    else if (k === "q") triggerRestock("beans");
-    else if (k === "w") triggerRestock("milk");
-    else if (k === "e") triggerRestock("syrup");
-    else if (k === "t") triggerRestock("pastry");
-    else if (k === "a") tryServeCustomer(0);
-    else if (k === "s") tryServeCustomer(1);
-    else if (k === "d") tryServeCustomer(2);
-    else if (k === "f") tryServeCustomer(3);
-    else if (k === "x" || k === "backspace") dumpTray();
+  window.addEventListener("blur", clearHeldInput);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearHeldInput();
   });
 
   function toggleMute() {
