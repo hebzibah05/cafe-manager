@@ -13,7 +13,8 @@
     resetRegistry,
     hitTest,
     getStatePalette,
-    evaluateAttempt
+    evaluateAttempt,
+    checkStepPosition
   } = CafeObjects;
 
   const canvas = document.getElementById("game-canvas");
@@ -22,6 +23,7 @@
   const canvasFrame = document.getElementById("canvas-frame");
 
   const startBtn = document.getElementById("start-btn");
+  const level1Btn = document.getElementById("level1-btn");
   const skipShiftBtn = document.getElementById("skip-shift-btn");
   const beginShiftBtn = document.getElementById("begin-shift-btn");
   const practiceAgainBtn = document.getElementById("practice-again-btn");
@@ -70,6 +72,11 @@
   ];
 
   const STATUS_CARD = { x: 736, y: 294, w: 206, h: 52 };
+  const LEVEL1_DURATION = 75;
+  const LEVEL1_TARGET = 4;
+  const LEVEL1_STATIONS = Object.freeze(["beans", "milk"]);
+  const LEVEL1_MAX_SLOTS = 2;
+  const LEVEL1_RESTOCK_COST = 4;
 
   const SKIN_TONES = ["#F3CEB0", "#E3B48D", "#D19468", "#B3744C", "#8A5638"];
   const HAIR_COLORS = ["#2B1B13", "#58341E", "#8F582D", "#BF8A47", "#34343E", "#752B23"];
@@ -188,13 +195,21 @@
 
   const state = createFreshState(false);
 
-  function createFreshState(isTraining) {
+  function createFreshState(isTraining, level = isTraining ? 0 : 2) {
     const objects = createInteractiveRegistry(isTraining);
     return {
       objects,
+      level, // 0: Training, 1: Level 1 (tutorial constraints only), 2: Full Shift
+      levelTarget: level === 1 ? LEVEL1_TARGET : 0,
+      allowedStations: level === 1 ? [...LEVEL1_STATIONS] : [...INGREDIENT_ORDER],
+      maxSeats: level === 1 ? LEVEL1_MAX_SLOTS : MAX_SLOTS,
+      pausedFromMode: null,
       // Player attempt is strictly separate from immutable customer.expectedOrder
       playerAttempt: {
         items: [],
+        pendingInput: null, // Processed inside existing update(dt) loop
+        lastCheck: null, // { index, expected, actual, ok, timer }
+        wrongEntries: 0,
         lastAction: null,
         lastSource: null
       },
@@ -204,7 +219,7 @@
       firstHintActive: isTraining,
       firstHintCleared: false,
       elapsed: 0,
-      timeLeft: SHIFT_DURATION,
+      timeLeft: level === 1 ? LEVEL1_DURATION : SHIFT_DURATION,
       revenue: 0,
       restockSpent: 0,
       satisfaction: 100,
@@ -226,8 +241,34 @@
       })),
       screenFlash: 0,
       screenFlashColor: "rgba(255, 255, 255, 0)",
-      endedEarly: false
+      endedEarly: false,
+      levelWon: false
     };
+  }
+
+  function isStationAllowed(key) {
+    return state.allowedStations.includes(key);
+  }
+
+  function getActiveTargetCustomer() {
+    const attempt = state.playerAttempt.items;
+    let fallback = null;
+    for (let i = 0; i < state.maxSeats; i += 1) {
+      const cust = state.customers[i];
+      if (!cust) continue;
+      if (!fallback) fallback = cust;
+      if (attempt.length < cust.expectedOrder.length) {
+        let prefixOk = true;
+        for (let j = 0; j < attempt.length; j += 1) {
+          if (cust.expectedOrder[j] !== attempt[j]) {
+            prefixOk = false;
+            break;
+          }
+        }
+        if (prefixOk) return cust;
+      }
+    }
+    return fallback;
   }
 
   function syncTrayFromAttempt() {
@@ -251,7 +292,7 @@
   }
 
   function isActiveInteractionMode() {
-    return mode === "training" || mode === "playing";
+    return mode === "training" || mode === "level1" || mode === "playing";
   }
 
   // Recomputes every interactive object's idle / selected / completed state consistently
@@ -409,6 +450,7 @@
 
   function getShiftPhase(elapsed) {
     if (!state.hazardsActive) return "Training";
+    if (state.level === 1) return `Lvl 1 · ${state.served}/${state.levelTarget}`;
     if (elapsed < 30) return "Opening";
     if (elapsed < 65) return "Morning Rush";
     if (elapsed < 98) return "Peak Hour";
@@ -416,7 +458,9 @@
   }
 
   function getAvailableRecipes(elapsed) {
-    if (!state.hazardsActive) return RECIPES.filter((r) => r.trainingAllowed);
+    if (!state.hazardsActive || state.level === 1) {
+      return RECIPES.filter((r) => r.trainingAllowed);
+    }
     return RECIPES.filter((r) => elapsed >= r.unlockAt);
   }
 
@@ -512,21 +556,30 @@
 
   function spawnCustomerIfSpace() {
     const emptySlots = [];
-    for (let i = 0; i < MAX_SLOTS; i += 1) {
+    for (let i = 0; i < state.maxSeats; i += 1) {
       if (!state.customers[i]) emptySlots.push(i);
     }
     if (emptySlots.length === 0) return;
     const chosen = emptySlots[Math.floor(Math.random() * emptySlots.length)];
-    state.customers[chosen] = makeCustomer(chosen);
+    // Level 1 opens with a Latte so multi-step sequence order (1: Beans, 2: Milk) is immediately testable
+    const forced = state.level === 1 && state.served === 0 && !state.customers.some(Boolean) ? "latte" : null;
+    state.customers[chosen] = makeCustomer(chosen, forced);
     getCustomerObj(chosen).occupied = true;
   }
 
-  function triggerStation(key) {
+  function triggerStation(key, source = "pointer") {
     if (!isActiveInteractionMode()) return;
     const meta = INGREDIENT_META[key];
     const st = getStation(key);
     const cx = st.position.x + st.shape.w * 0.5;
     const cy = st.position.y + 12;
+
+    if (!isStationAllowed(key)) {
+      st.shake = 0.24;
+      audio.error();
+      spawnFloatingText(cx, cy, "Level 2+ item", "#8C5824", 13);
+      return;
+    }
 
     if (st.actionMode !== "none") {
       st.shake = 0.22;
@@ -549,6 +602,12 @@
       return;
     }
 
+    // Queue input so positional check runs inside existing update(dt)
+    if (state.level === 0 || state.level === 1) {
+      state.playerAttempt.pendingInput = { key, source };
+      return;
+    }
+
     st.stock -= 1;
     st.actionMode = "brewing";
     st.state = "selected";
@@ -567,6 +626,13 @@
     const cx = st.position.x + st.shape.w * 0.5;
     const cy = st.position.y + 12;
 
+    if (!isStationAllowed(key)) {
+      st.shake = 0.2;
+      audio.error();
+      spawnFloatingText(cx, cy, "Level 2+ item", "#8C5824", 13);
+      return;
+    }
+
     if (st.actionMode !== "none") {
       st.shake = 0.22;
       audio.error();
@@ -580,7 +646,7 @@
       return;
     }
 
-    const cost = state.isTraining ? 0 : meta.restockCost;
+    const cost = state.isTraining ? 0 : state.level === 1 ? LEVEL1_RESTOCK_COST : meta.restockCost;
     state.restockSpent += cost;
     st.actionMode = "restocking";
     st.state = "selected";
@@ -704,15 +770,15 @@
     state.screenFlashColor = "rgba(255, 240, 195, 0.22)";
   }
 
-  function resetPlayfield(isTraining) {
-    Object.assign(state, createFreshState(isTraining));
+  function resetPlayfield(isTraining, level = isTraining ? 0 : 2) {
+    Object.assign(state, createFreshState(isTraining, level));
     resetRegistry(state.objects);
     pointer.hoverId = null;
     syncObjectStates();
   }
 
   function startTraining() {
-    resetPlayfield(true);
+    resetPlayfield(true, 0);
     mode = "training";
     titleOverlay.hidden = true;
     trainingDoneOverlay.hidden = true;
@@ -720,6 +786,7 @@
     gameoverOverlay.hidden = true;
 
     shiftBarBtn.hidden = false;
+    shiftBarBtn.innerHTML = '<span>▶</span><span class="btn-label">Start Level 1</span>';
     pauseBtn.disabled = true;
     retryBarBtn.disabled = false;
     pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
@@ -732,8 +799,29 @@
     startBtn.blur();
   }
 
+  function startLevel1() {
+    resetPlayfield(false, 1);
+    mode = "level1";
+    titleOverlay.hidden = true;
+    trainingDoneOverlay.hidden = true;
+    pauseOverlay.hidden = true;
+    gameoverOverlay.hidden = true;
+
+    shiftBarBtn.hidden = true;
+    pauseBtn.disabled = false;
+    retryBarBtn.disabled = false;
+    pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
+
+    spawnCustomerIfSpace();
+    state.spawnTimer = 4.2;
+    syncObjectStates();
+    syncInstructionsBar();
+    audio.startBell();
+    startBtn.blur();
+  }
+
   function startShift() {
-    resetPlayfield(false);
+    resetPlayfield(false, 2);
     mode = "playing";
     titleOverlay.hidden = true;
     trainingDoneOverlay.hidden = true;
@@ -756,6 +844,8 @@
   function retryCurrentMode() {
     if (mode === "training" || mode === "training_done") {
       startTraining();
+    } else if (mode === "level1" || (mode === "gameover" && state.level === 1)) {
+      startLevel1();
     } else {
       startShift();
     }
@@ -770,16 +860,65 @@
   }
 
   function togglePause() {
-    if (mode === "playing") {
+    if (mode === "playing" || mode === "level1") {
+      state.pausedFromMode = mode;
       mode = "paused";
       pauseOverlay.hidden = false;
       pauseBtn.innerHTML = '<span>▶</span><span class="btn-label">Resume</span>';
     } else if (mode === "paused") {
-      mode = "playing";
+      mode = state.pausedFromMode || "playing";
       pauseOverlay.hidden = true;
       pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
       lastTimestamp = performance.now();
     }
+  }
+
+  function finishLevel1(won) {
+    mode = "gameover";
+    state.levelWon = won;
+    state.endedEarly = !won;
+    pauseBtn.disabled = true;
+    retryBarBtn.disabled = false;
+    shiftBarBtn.hidden = false;
+    shiftBarBtn.innerHTML = '<span>▶</span><span class="btn-label">Full Shift</span>';
+    pauseOverlay.hidden = true;
+    pauseBtn.innerHTML = '<span>⏸</span><span class="btn-label">Pause</span>';
+
+    const netProfit = state.revenue - state.restockSpent;
+    const satRounded = Math.round(state.satisfaction);
+    let stars = 1;
+    if (won) {
+      if (state.playerAttempt.wrongEntries === 0 && satRounded >= 90) stars = 5;
+      else if (state.playerAttempt.wrongEntries <= 1 && satRounded >= 75) stars = 4;
+      else if (satRounded >= 55) stars = 3;
+      else stars = 2;
+    }
+
+    summaryStars.textContent = "★".repeat(stars) + "☆".repeat(5 - stars);
+    statProfit.textContent = `${netProfit < 0 ? "-" : ""}$${Math.abs(netProfit)}`;
+    statRevenue.textContent = `$${state.revenue}`;
+    statOrders.textContent = `${state.served} / ${state.levelTarget}`;
+    statSatisfaction.textContent = `${satRounded}%`;
+    statRestock.textContent = `$${state.restockSpent}`;
+    statCombo.textContent = `${state.playerAttempt.wrongEntries} err`;
+
+    if (won) {
+      summaryBadge.textContent = "Level 1 Complete";
+      summaryBadge.classList.remove("warn");
+      summaryTitle.textContent = "Espresso Bar Mastered!";
+      summaryNote.textContent =
+        "Clean order sequencing using Beans and Milk. Hit Full Shift to unlock Syrup and Pastries!";
+      audio.finish();
+    } else {
+      summaryBadge.textContent = "Level 1 Failed";
+      summaryBadge.classList.add("warn");
+      summaryTitle.textContent = state.satisfaction <= 0 ? "Satisfaction Ran Low!" : "Time Expired!";
+      summaryNote.textContent =
+        "Match each ticket position in order (1: Beans, 2: Milk) and restock early.";
+      audio.angryLeave();
+    }
+
+    gameoverOverlay.hidden = false;
   }
 
   function finishShift(endedEarly) {
@@ -857,6 +996,53 @@
     }
 
     if (state.screenFlash > 0) state.screenFlash = Math.max(0, state.screenFlash - dt * 0.8);
+
+    // Decay last positional check badge
+    if (state.playerAttempt.lastCheck && state.playerAttempt.lastCheck.timer > 0) {
+      state.playerAttempt.lastCheck.timer = Math.max(0, state.playerAttempt.lastCheck.timer - dt);
+      if (state.playerAttempt.lastCheck.timer === 0) {
+        state.playerAttempt.lastCheck = null;
+      }
+    }
+
+    // Level 1 & Training positional sequence check inside existing update(dt)
+    if (state.playerAttempt.pendingInput) {
+      const pending = state.playerAttempt.pendingInput;
+      state.playerAttempt.pendingInput = null;
+      const st = getStation(pending.key);
+      const meta = INGREDIENT_META[pending.key];
+      const cx = st.position.x + st.shape.w * 0.5;
+      const target = getActiveTargetCustomer();
+
+      if (target) {
+        const check = checkStepPosition(target.expectedOrder, state.playerAttempt.items, pending.key);
+        if (!check.ok) {
+          state.playerAttempt.lastCheck = { ...check, timer: 1.4 };
+          state.playerAttempt.wrongEntries += 1;
+          st.shake = 0.28;
+          state.objects.prepTray.shake = 0.28;
+          if (state.hazardsActive) {
+            state.satisfaction = Math.max(0, state.satisfaction - 4);
+          }
+          audio.error();
+          const needLabel = check.expected ? INGREDIENT_META[check.expected].label : "Serve";
+          spawnFloatingText(cx, st.position.y - 8, `Step ${check.index + 1} needs ${needLabel}!`, "#C94C44", 13.5);
+        } else {
+          state.playerAttempt.lastCheck = { ...check, timer: 1.1 };
+          st.stock -= 1;
+          st.actionMode = "brewing";
+          st.state = "selected";
+          st.progress = 0;
+          st.duration = meta.prepTime;
+          st.pulse = 1;
+          audio.stationStart(pending.key);
+          spawnSteam(cx - 56, st.position.y + 32, 2, 0.44);
+        }
+      } else {
+        st.shake = 0.2;
+        spawnFloatingText(cx, st.position.y - 8, "No order waiting", "#8C5824", 13);
+      }
+    }
 
     // Decay transient object feedback timers
     for (const obj of state.objects.all) {
@@ -941,9 +1127,11 @@
     if (state.hazardsActive) {
       state.spawnTimer -= dt;
       const occupied = state.customers.filter(Boolean).length;
-      if (state.spawnTimer <= 0 && occupied < MAX_SLOTS) {
+      if (state.spawnTimer <= 0 && occupied < state.maxSeats) {
         spawnCustomerIfSpace();
-        const baseInterval = Math.max(3.3, 6.2 - (state.elapsed / SHIFT_DURATION) * 2.6);
+        const baseInterval = state.level === 1
+          ? 5.0
+          : Math.max(3.3, 6.2 - (state.elapsed / SHIFT_DURATION) * 2.6);
         const jitter = (Math.random() - 0.5) * 1.4;
         state.spawnTimer = Math.max(2.2, baseInterval + jitter);
       }
@@ -992,12 +1180,18 @@
     updateParticles(dt);
 
     if (state.hazardsActive) {
+      if (state.level === 1 && state.served >= state.levelTarget) {
+        finishLevel1(true);
+        return;
+      }
       if (state.satisfaction <= 0) {
-        finishShift(true);
+        if (state.level === 1) finishLevel1(false);
+        else finishShift(true);
         return;
       }
       if (state.timeLeft <= 0) {
-        finishShift(false);
+        if (state.level === 1) finishLevel1(false);
+        else finishShift(false);
       }
     }
   }
@@ -1467,8 +1661,14 @@
     const totalW = ings.length * pillW + (ings.length - 1) * gap;
     let px = cx - totalW * 0.5;
     const py = by + 26;
-    for (const ing of ings) {
-      drawIngredientChip(px, py, pillW, 25, ing, trayItems().includes(ing));
+    for (let idx = 0; idx < ings.length; idx += 1) {
+      const ing = ings[idx];
+      const matchedAtPos = trayItems()[idx] === ing;
+      drawIngredientChip(px, py, pillW, 25, ing, matchedAtPos);
+      ctx.fillStyle = matchedAtPos ? "#266B38" : "#6B4E35";
+      ctx.font = "bold 8px 'Trebuchet MS', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(`${idx + 1}`, px + 6, py + 9);
       px += pillW + gap;
     }
 
@@ -1677,10 +1877,18 @@
     );
 
     ctx.textAlign = "left";
-    ctx.fillStyle = tray.state === "completed" ? "#266B38" : tray.state === "selected" ? "#9C610C" : "#5F3E24";
+    const lastCheck = state.playerAttempt.lastCheck;
+    const hasWrongFlash = Boolean(lastCheck && !lastCheck.ok);
+    ctx.fillStyle = hasWrongFlash ? "#B8352E" : tray.state === "completed" ? "#266B38" : tray.state === "selected" ? "#9C610C" : "#5F3E24";
     ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
     ctx.fillText(
-      tray.state === "completed" ? "TRAY · READY ✓" : tray.state === "selected" ? "TRAY · MIXING" : "PREP TRAY",
+      hasWrongFlash
+        ? `✗ STEP ${lastCheck.index + 1}: ${INGREDIENT_META[lastCheck.expected].label.toUpperCase()}`
+        : tray.state === "completed"
+        ? "TRAY · READY ✓"
+        : tray.state === "selected"
+        ? "TRAY · MIXING"
+        : "PREP TRAY",
       tray.position.x + 16,
       tray.position.y + 20
     );
@@ -1826,22 +2034,22 @@
       const rbPal = getStatePalette(rb.state);
 
       const stockRatio = st.stock / meta.maxStock;
+      const lockedForLevel = !isStationAllowed(key);
       const shakeX = st.shake > 0 ? Math.sin(worldTime * 55) * 5 : 0;
-      const pulseLift = st.pulse > 0 ? Math.sin(st.pulse * Math.PI) * 4 : st.state === "selected" ? 2 : 0;
+      const pulseLift = st.pulse > 0 ? Math.sin(st.pulse * Math.PI) * 4 : st.state === "selected" && !lockedForLevel ? 2 : 0;
 
       const x = st.position.x + shakeX;
       const y = st.position.y - pulseLift;
 
-      // Halo for selected / completed states
-      if (st.state !== "idle") drawStateHalo(x, y, st.shape.w, st.shape.h, st.shape.r, st.state);
+      if (st.state !== "idle" && !lockedForLevel) drawStateHalo(x, y, st.shape.w, st.shape.h, st.shape.r, st.state);
       fillRoundRect(x + 2, y + 5, st.shape.w, st.shape.h, st.shape.r, "rgba(12, 6, 3, 0.42)");
 
-      let bgTop = "#FFF8EC";
-      let bgBot = "#ECD7B8";
-      if (st.state === "selected") {
+      let bgTop = lockedForLevel ? "#C7B5A1" : "#FFF8EC";
+      let bgBot = lockedForLevel ? "#AD9A85" : "#ECD7B8";
+      if (!lockedForLevel && st.state === "selected") {
         bgTop = "#FFFFFF";
         bgBot = "#FBE9C0";
-      } else if (st.state === "completed") {
+      } else if (!lockedForLevel && st.state === "completed") {
         bgTop = "#F1FBF0";
         bgBot = "#D2ECD0";
       }
@@ -1850,31 +2058,31 @@
       bgGrad.addColorStop(0, bgTop);
       bgGrad.addColorStop(1, bgBot);
 
-      const border = st.stock === 0 && st.actionMode === "none" && st.state === "idle"
+      const border = lockedForLevel
+        ? "#84705C"
+        : st.stock === 0 && st.actionMode === "none" && st.state === "idle"
         ? (Math.sin(worldTime * 7) > 0 ? "#E3534A" : "#B8352E")
         : stPal.border;
-      fillRoundRect(x, y, st.shape.w, st.shape.h, st.shape.r, bgGrad, border, stPal.borderWidth);
+      fillRoundRect(x, y, st.shape.w, st.shape.h, st.shape.r, bgGrad, border, lockedForLevel ? 1.8 : stPal.borderWidth);
 
-      // Station icon badge
-      fillRoundRect(x + 10, y + 11, 52, 52, 10, st.state === "completed" ? "#265232" : "#382216", "#8C6340", 2);
+      fillRoundRect(x + 10, y + 11, 52, 52, 10, lockedForLevel ? "#5E4F42" : st.state === "completed" ? "#265232" : "#382216", "#8C6340", 2);
       drawStationIllustration(x + 36, y + 37, key, st.actionMode === "brewing" ? st.progress : 0);
 
-      // Key badge
-      fillRoundRect(x + st.shape.w - 30, y + 9, 21, 18, 5, st.state === "selected" ? "#C27C10" : st.state === "completed" ? "#2E8547" : "#3E2414");
+      fillRoundRect(x + st.shape.w - 30, y + 9, 21, 18, 5, lockedForLevel ? "#6D5C4E" : st.state === "selected" ? "#C27C10" : st.state === "completed" ? "#2E8547" : "#3E2414");
       ctx.fillStyle = "#FFF5E0";
       ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(meta.stationKey, x + st.shape.w - 19.5, y + 21.5);
 
       ctx.textAlign = "left";
-      ctx.fillStyle = "#2E1A0E";
+      ctx.fillStyle = lockedForLevel ? "#594A3D" : "#2E1A0E";
       ctx.font = "bold 15px 'Trebuchet MS', sans-serif";
       ctx.fillText(meta.label, x + 72, y + 25);
 
-      const stockColor = st.stock === 0 ? "#C94C44" : st.stock <= 2 ? "#C87918" : "#2E7A42";
+      const stockColor = lockedForLevel ? "#6B5A4C" : st.stock === 0 ? "#C94C44" : st.stock <= 2 ? "#C87918" : "#2E7A42";
       ctx.fillStyle = stockColor;
       ctx.font = "bold 11.5px 'Trebuchet MS', sans-serif";
-      ctx.fillText(st.stock === 0 ? "EMPTY!" : `${st.stock}/${meta.maxStock} left`, x + 72, y + 43);
+      ctx.fillText(lockedForLevel ? "LEVEL 2+" : st.stock === 0 ? "EMPTY!" : `${st.stock}/${meta.maxStock} left`, x + 72, y + 43);
 
       fillRoundRect(x + 72, y + 50, 138, 9, 4.5, "#D9C6AB");
       if (stockRatio > 0) fillRoundRect(x + 72, y + 50, Math.max(7, 138 * stockRatio), 9, 4.5, stockColor);
@@ -1913,11 +2121,13 @@
         ctx.fillStyle = "#FFFDF8";
         ctx.font = "bold 9.4px 'Trebuchet MS', sans-serif";
         ctx.textAlign = "center";
-        const rbLabel = rb.state === "completed"
+        const rbLabel = lockedForLevel
+          ? "Locked"
+          : rb.state === "completed"
           ? "Full ✓"
           : state.isTraining
           ? `Restock Free [${meta.restockKey}]`
-          : `Restock $${meta.restockCost} [${meta.restockKey}]`;
+          : `Restock $${state.level === 1 ? LEVEL1_RESTOCK_COST : meta.restockCost} [${meta.restockKey}]`;
         ctx.fillText(rbLabel, rx + rb.shape.w * 0.5, ry + 15);
       }
 
@@ -2104,7 +2314,11 @@
 
     for (let i = 0; i < RECIPES.length; i += 1) {
       const r = RECIPES[i];
-      const unlocked = state.hazardsActive ? state.elapsed >= r.unlockAt : mode === "title" || r.trainingAllowed;
+      const unlocked = !state.hazardsActive
+        ? mode === "title" || r.trainingAllowed
+        : state.level === 1
+        ? r.trainingAllowed
+        : state.elapsed >= r.unlockAt;
       const rx = startX + i * (cardW + gap);
 
       fillRoundRect(rx, y, cardW, 40, 8, unlocked ? "#553622" : "#27170E", unlocked ? "#A37B4E" : "#442D1E", 1.2);
@@ -2116,7 +2330,7 @@
 
       ctx.textAlign = "right";
       ctx.fillStyle = unlocked ? "#9DE0A0" : "#6E5846";
-      ctx.fillText(unlocked ? `$${r.price}` : state.hazardsActive ? `${r.unlockAt}s` : "Shift", rx + cardW - 7, y + 15);
+      ctx.fillText(unlocked ? `$${r.price}` : state.level === 2 ? `${r.unlockAt}s` : "Later", rx + cardW - 7, y + 15);
 
       let dx = rx + 12;
       for (const ing of r.ingredients) {
@@ -2292,19 +2506,19 @@
         toggleMute();
         return true;
       case "PAUSE_TOGGLE":
-        if (mode === "playing" || mode === "paused") togglePause();
+        if (mode === "playing" || mode === "level1" || mode === "paused") togglePause();
         return true;
       case "RETRY":
-        if (mode === "training" || mode === "training_done" || mode === "playing" || mode === "paused" || mode === "gameover") {
+        if (mode === "training" || mode === "training_done" || mode === "level1" || mode === "playing" || mode === "paused" || mode === "gameover") {
           retryCurrentMode();
         }
         return true;
       case "START":
         if (mode === "title") startTraining();
-        else if (mode === "training_done") startShift();
+        else if (mode === "training_done") startLevel1();
         return true;
       case "PREP":
-        if (isActiveInteractionMode()) triggerStation(action.key);
+        if (isActiveInteractionMode()) triggerStation(action.key, source);
         return true;
       case "RESTOCK":
         if (isActiveInteractionMode()) triggerRestock(action.key);
@@ -2436,14 +2650,15 @@
   }
 
   startBtn.addEventListener("click", startTraining);
+  if (level1Btn) level1Btn.addEventListener("click", startLevel1);
   skipShiftBtn.addEventListener("click", startShift);
-  beginShiftBtn.addEventListener("click", startShift);
+  beginShiftBtn.addEventListener("click", startLevel1);
   practiceAgainBtn.addEventListener("click", startTraining);
-  shiftBarBtn.addEventListener("click", startShift);
+  shiftBarBtn.addEventListener("click", () => (mode === "training" || mode === "training_done" ? startLevel1() : startShift()));
   resumeBtn.addEventListener("click", togglePause);
   pauseBtn.addEventListener("click", togglePause);
-  pauseRestartBtn.addEventListener("click", startShift);
-  restartBtn.addEventListener("click", startShift);
+  pauseRestartBtn.addEventListener("click", retryCurrentMode);
+  restartBtn.addEventListener("click", () => (state.level === 1 && !state.levelWon ? startLevel1() : startShift()));
   retryBarBtn.addEventListener("click", retryCurrentMode);
   muteBtn.addEventListener("click", toggleMute);
 

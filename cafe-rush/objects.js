@@ -342,6 +342,21 @@
     };
   }
 
+  // Compares one incoming input against the exact required position in expectedOrder
+  function checkStepPosition(expectedOrder, attemptItems, nextItem) {
+    const expected = Array.isArray(expectedOrder) ? expectedOrder : [];
+    const attempt = Array.isArray(attemptItems) ? attemptItems : [];
+    const index = attempt.length;
+    const requiredItem = index < expected.length ? expected[index] : null;
+    return {
+      index,
+      expected: requiredItem,
+      actual: nextItem,
+      ok: requiredItem !== null && requiredItem === nextItem,
+      completeAfter: requiredItem === nextItem && index + 1 === expected.length
+    };
+  }
+
   window.CafeObjects = {
     INGREDIENT_META,
     INGREDIENT_ORDER,
@@ -353,6 +368,7 @@
     snapshotObject,
     snapshotRegistry,
     getStatePalette,
-    evaluateAttempt
+    evaluateAttempt,
+    checkStepPosition
   };
 })();
