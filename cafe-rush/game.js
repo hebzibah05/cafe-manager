@@ -271,7 +271,7 @@
     const custObj = getCustomerObj(slotIndex);
     const cx = custObj.meta.centerX;
     for (const b of state.blockers) {
-      if (b.kind === "passCart" && isXOverlapping(b.x, b.w, cx - 41, 82)) return b;
+      if (b.kind === "passCart" && b.phase === "moving" && isXOverlapping(b.x, b.w, cx - 41, 82)) return b;
     }
     return null;
   }
@@ -280,7 +280,7 @@
     if (!state.levelCfg || !state.levelCfg.movingBlockers) return null;
     const st = getStation(key);
     for (const b of state.blockers) {
-      if (b.kind === "shutter" && isXOverlapping(b.x, b.w, st.position.x + 18, st.shape.w - 36)) return b;
+      if (b.kind === "shutter" && b.phase === "moving" && isXOverlapping(b.x, b.w, st.position.x + 18, st.shape.w - 36)) return b;
     }
     return null;
   }
@@ -1322,13 +1322,33 @@
     }
     if (state.levelCfg && state.levelCfg.movingBlockers) {
       for (const b of state.blockers) {
-        b.x += b.vx * dt;
-        if (b.x <= b.minX) {
-          b.x = b.minX;
-          b.vx = Math.abs(b.vx);
-        } else if (b.x >= b.maxX) {
-          b.x = b.maxX;
-          b.vx = -Math.abs(b.vx);
+        if (b.phase === "telegraph") {
+          // Hold stationary while lane is clearly marked before moving
+          b.phaseTimer -= dt;
+          if (b.phaseTimer <= 0) {
+            b.phase = "moving";
+            b.phaseTimer = 0;
+          }
+        } else if (b.phase === "moving") {
+          b.x += b.vx * dt;
+          if (b.x <= b.minX) {
+            b.x = b.minX;
+            b.vx = Math.abs(b.vx);
+            b.phase = "gap";
+            b.phaseTimer = b.gapSeconds;
+          } else if (b.x >= b.maxX) {
+            b.x = b.maxX;
+            b.vx = -Math.abs(b.vx);
+            b.phase = "gap";
+            b.phaseTimer = b.gapSeconds;
+          }
+        } else if (b.phase === "gap") {
+          // Generous clear window long enough for at least one clean prep/serve action
+          b.phaseTimer -= dt;
+          if (b.phaseTimer <= 0) {
+            b.phase = "telegraph";
+            b.phaseTimer = b.telegraphSeconds;
+          }
         }
       }
     }
@@ -2837,35 +2857,105 @@
     }
   }
 
+  function drawLaneMarker(b, trackY, trackW) {
+    const startX = b.minX;
+    const isRight = b.vx > 0;
+    const pulse = 0.55 + Math.sin(worldTime * 12) * 0.3;
+
+    if (b.phase === "telegraph") {
+      // High-visibility dashed warning lane BEFORE the blocker moves
+      ctx.save();
+      ctx.fillStyle = `rgba(229, 138, 36, ${0.14 + pulse * 0.14})`;
+      ctx.fillRect(startX, trackY - 3, trackW, 10);
+      ctx.strokeStyle = `rgba(235, 112, 38, ${0.65 + pulse * 0.3})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 7]);
+      ctx.beginPath();
+      ctx.moveTo(startX, trackY + 2);
+      ctx.lineTo(startX + trackW, trackY + 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Directional chevrons & incoming badge
+      ctx.fillStyle = "#B84718";
+      ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
+      ctx.textAlign = "center";
+      const midX = startX + trackW * 0.5;
+      fillRoundRect(midX - 58, trackY - 12, 116, 15, 7.5, "#3E1F12", "#F5A63A", 1.4);
+      ctx.fillStyle = "#FFE2A6";
+      ctx.fillText(isRight ? ">>> LANE INCOMING" : "LANE INCOMING <<<", midX, trackY - 1.5);
+    } else if (b.phase === "gap") {
+      // Calm emerald lane cue showing clear safe window for passing
+      ctx.fillStyle = "rgba(76, 175, 98, 0.22)";
+      ctx.fillRect(startX, trackY - 2, trackW, 8);
+      const midX = startX + trackW * 0.5;
+      fillRoundRect(midX - 42, trackY - 12, 84, 15, 7.5, "#234A2D", "#7ED987", 1.3);
+      ctx.fillStyle = "#D7F8D6";
+      ctx.font = "bold 8.5px 'Trebuchet MS', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(`GAP ${b.phaseTimer.toFixed(1)}s · GO`, midX, trackY - 1.5);
+    } else {
+      // Subtle active track during movement
+      ctx.fillStyle = "rgba(214, 166, 78, 0.42)";
+      ctx.fillRect(startX, trackY, trackW, 4);
+      ctx.fillStyle = "rgba(255, 224, 150, 0.75)";
+      ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
+      ctx.textAlign = "center";
+      const arrow = isRight ? "›" : "‹";
+      for (let ax = startX + 36; ax < startX + trackW - 24; ax += 90) {
+        ctx.fillText(arrow, ax, trackY + 5);
+      }
+    }
+  }
+
   function drawMovingBlockers() {
     if (!state.levelCfg || !state.levelCfg.movingBlockers || !state.blockers.length) return;
 
-    ctx.fillStyle = "rgba(214, 166, 78, 0.35)";
-    ctx.fillRect(46, 267, 732, 4);
-    ctx.fillRect(30, 366, 900, 3);
-
     for (const b of state.blockers) {
       if (b.kind === "passCart") {
+        drawLaneMarker(b, 267, b.maxX - b.minX + b.w);
         fillRoundRect(b.x + 2, b.y + 4, b.w, b.h, 8, "rgba(20, 10, 4, 0.38)");
-        fillRoundRect(b.x, b.y, b.w, b.h, 8, "#6E4323", "#F0B94A", 2.4);
-        fillRoundRect(b.x + 5, b.y + 6, b.w - 10, 8, 3, "#D9662B");
+        fillRoundRect(
+          b.x,
+          b.y,
+          b.w,
+          b.h,
+          8,
+          b.phase === "gap" ? "#4F6B4E" : "#6E4323",
+          b.phase === "telegraph" ? "#FF8A3D" : b.phase === "gap" ? "#8CE093" : "#F0B94A",
+          2.4
+        );
+        fillRoundRect(b.x + 5, b.y + 6, b.w - 10, 8, 3, b.phase === "gap" ? "#489957" : "#D9662B");
         ctx.fillStyle = "#FFF5DF";
-        ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
+        ctx.font = "bold 9.2px 'Trebuchet MS', sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("PASS CART", b.x + b.w * 0.5, b.y + 27);
+        ctx.fillText(b.phase === "telegraph" ? "CART READY" : b.phase === "gap" ? "PARKED" : "PASS CART", b.x + b.w * 0.5, b.y + 27);
         ctx.fillStyle = "#2E1C12";
         ctx.beginPath();
         ctx.arc(b.x + 16, b.y + b.h + 1, 5, 0, Math.PI * 2);
         ctx.arc(b.x + b.w - 16, b.y + b.h + 1, 5, 0, Math.PI * 2);
         ctx.fill();
       } else if (b.kind === "shutter") {
-        ctx.fillStyle = "rgba(224, 152, 42, 0.16)";
-        ctx.fillRect(b.x, b.y + b.h, b.w, 104);
-        fillRoundRect(b.x, b.y, b.w, b.h, 5, "#D97B29", "#3B2316", 1.8);
+        drawLaneMarker(b, 366, b.maxX - b.minX + b.w);
+        if (b.phase === "moving") {
+          ctx.fillStyle = "rgba(224, 152, 42, 0.18)";
+          ctx.fillRect(b.x, b.y + b.h, b.w, 104);
+        }
+        fillRoundRect(
+          b.x,
+          b.y,
+          b.w,
+          b.h,
+          5,
+          b.phase === "gap" ? "#489957" : b.phase === "telegraph" ? "#E06A28" : "#D97B29",
+          "#3B2316",
+          1.8
+        );
         ctx.fillStyle = "#FFF9EC";
         ctx.font = "bold 8.5px 'Trebuchet MS', sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("STEAM HOOD", b.x + b.w * 0.5, b.y + 10);
+        ctx.fillText(b.phase === "gap" ? "OPEN" : "STEAM HOOD", b.x + b.w * 0.5, b.y + 10);
       }
     }
   }

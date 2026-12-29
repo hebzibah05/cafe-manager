@@ -8,10 +8,21 @@
    */
 
   function cloneBlockerList(list) {
-    return list.map((b) => ({
-      ...b,
-      resetValue: { x: b.x, y: b.y, vx: b.vx }
-    }));
+    return list.map((b) => {
+      const opening = {
+        x: b.x,
+        y: b.y,
+        vx: b.vx,
+        phase: b.initialPhase || "telegraph",
+        phaseTimer: b.telegraphSeconds
+      };
+      return {
+        ...b,
+        phase: opening.phase,
+        phaseTimer: opening.phaseTimer,
+        resetValue: opening
+      };
+    });
   }
 
   // Separate immutable constraint object applied ONLY to Level 2
@@ -95,25 +106,31 @@
           id: "pass-cart",
           kind: "passCart",
           label: "CART",
-          x: 240,
+          x: 46,
           y: 234,
           w: 78,
           h: 36,
           minX: 46,
           maxX: 700,
-          vx: 118
+          vx: 128,
+          initialPhase: "telegraph",
+          telegraphSeconds: 1.2,
+          gapSeconds: 2.2
         }),
         Object.freeze({
           id: "station-shutter",
           kind: "shutter",
           label: "STEAM",
-          x: 520,
+          x: 842,
           y: 362,
           w: 88,
           h: 14,
           minX: 30,
           maxX: 842,
-          vx: -142
+          vx: -146,
+          initialPhase: "telegraph",
+          telegraphSeconds: 1.4,
+          gapSeconds: 2.4
         })
       ]),
       constraints: LEVEL2_CONSTRAINTS
@@ -159,6 +176,8 @@
       b.x = b.resetValue.x;
       b.y = b.resetValue.y;
       b.vx = b.resetValue.vx;
+      b.phase = b.resetValue.phase;
+      b.phaseTimer = b.resetValue.phaseTimer;
     }
   }
 
