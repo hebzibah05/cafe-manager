@@ -858,7 +858,12 @@
       spawnFloatingText(cx, 84, `${state.combo}x Streak!`, "#C47D18", 13.5);
     }
 
-    state.spawnTimer = Math.min(state.spawnTimer, 1.35);
+    const remainingOccupied = state.customers.filter(Boolean).length;
+    if (state.level === 1 && state.served < state.levelTarget && remainingOccupied === 0) {
+      state.spawnTimer = Math.min(state.spawnTimer, 0.65);
+    } else {
+      state.spawnTimer = Math.min(state.spawnTimer, 1.35);
+    }
     state.screenFlash = 0.1;
     state.screenFlashColor = "rgba(255, 240, 195, 0.22)";
   }
@@ -1957,7 +1962,15 @@
     ctx.fillStyle = lowKeys.length && !state.isTraining ? "#FFB5A5" : "#FFF6E5";
     ctx.fillText(
       state.isTraining
-        ? `Step ${Math.min(3, state.trainingStep + 1)}/3 · No Timer`
+        ? mode === "training_done"
+          ? "All 3 Done ✓"
+          : state.trainingStep === 0
+          ? "1. Brew Espresso"
+          : state.trainingStep === 1
+          ? "1. Serve Espresso"
+          : state.trainingStep === 2
+          ? "2. Make a Latte"
+          : "3. Restock Beans"
         : lowKeys.length
         ? `Low: ${lowKeys.map((k) => INGREDIENT_META[k].label).join(", ")}`
         : `${getShiftPhase(state.elapsed)} · Stock OK`,
@@ -2821,6 +2834,11 @@
   muteBtn.addEventListener("click", toggleMute);
 
   window.addEventListener("resize", fitCanvasToWindow);
+
+  // Enforce clean title-screen button state on fresh load
+  pauseBtn.disabled = true;
+  retryBarBtn.disabled = true;
+  shiftBarBtn.hidden = true;
 
   fitCanvasToWindow();
   ensureSingleLoop();
