@@ -218,6 +218,7 @@
       maxSeats: cfg.maxSeats,
       blockers: createLevelBlockers(cfg.id),
       blockerWarningTimer: 0,
+      blockerPenaltyCooldown: 0,
       pausedFromMode: null,
       playerAttempt: {
         items: [],
@@ -751,16 +752,15 @@
       st.shake = 0.26;
       state.blockerWarningTimer = 0.45;
       if (state.levelConstraints && state.levelConstraints.requireClearShutterOnPrep) {
-        state.playerAttempt.constraintViolations += 1;
-        state.satisfaction = Math.max(0, state.satisfaction - state.levelConstraints.blockPenaltySatisfaction);
+        if (state.blockerPenaltyCooldown <= 0) {
+          state.playerAttempt.constraintViolations += 1;
+          state.satisfaction = Math.max(0, state.satisfaction - state.levelConstraints.blockPenaltySatisfaction);
+          state.blockerPenaltyCooldown = state.levelConstraints.blockPenaltyCooldownSeconds || 0;
+          spawnFloatingText(cx, cy - 8, `Shutter hit! -${state.levelConstraints.blockPenaltySatisfaction}%`, "#C94C44", 13);
+        } else {
+          spawnFloatingText(cx, cy - 8, "Shutter passing! Wait", "#B45309", 13);
+        }
         audio.error();
-        spawnFloatingText(
-          cx,
-          cy - 8,
-          `Shutter hit! -${state.levelConstraints.blockPenaltySatisfaction}%`,
-          "#C94C44",
-          13
-        );
       } else {
         audio.error();
         spawnFloatingText(cx, cy - 8, "Shutter passing! Wait", "#B45309", 13);
@@ -856,16 +856,15 @@
       cust.shake = 0.24;
       state.blockerWarningTimer = 0.45;
       if (state.levelConstraints && state.levelConstraints.requireClearPassOnServe) {
-        state.playerAttempt.constraintViolations += 1;
-        state.satisfaction = Math.max(0, state.satisfaction - state.levelConstraints.blockPenaltySatisfaction);
+        if (state.blockerPenaltyCooldown <= 0) {
+          state.playerAttempt.constraintViolations += 1;
+          state.satisfaction = Math.max(0, state.satisfaction - state.levelConstraints.blockPenaltySatisfaction);
+          state.blockerPenaltyCooldown = state.levelConstraints.blockPenaltyCooldownSeconds || 0;
+          spawnFloatingText(cx, 128, `Cart blocked! -${state.levelConstraints.blockPenaltySatisfaction}%`, "#C94C44", 13.5);
+        } else {
+          spawnFloatingText(cx, 128, "Cart passing! Wait", "#B45309", 13.5);
+        }
         audio.error();
-        spawnFloatingText(
-          cx,
-          128,
-          `Cart blocked! -${state.levelConstraints.blockPenaltySatisfaction}%`,
-          "#C94C44",
-          13.5
-        );
       } else {
         audio.error();
         spawnFloatingText(cx, 128, "Cart passing! Wait", "#B45309", 13.5);
@@ -979,6 +978,7 @@
     state.floatingTexts = [];
     state.screenFlash = 0;
     state.blockerWarningTimer = 0;
+    state.blockerPenaltyCooldown = 0;
     state.frozenHudSnapshot = null;
     resetLevelBlockers(state.blockers);
   }
@@ -1319,6 +1319,9 @@
 
     if (state.blockerWarningTimer > 0) {
       state.blockerWarningTimer = Math.max(0, state.blockerWarningTimer - dt);
+    }
+    if (state.blockerPenaltyCooldown > 0) {
+      state.blockerPenaltyCooldown = Math.max(0, state.blockerPenaltyCooldown - dt);
     }
     if (state.levelCfg && state.levelCfg.movingBlockers) {
       for (const b of state.blockers) {
@@ -1770,7 +1773,7 @@
     ctx.fillStyle = "rgba(248, 242, 232, 0.48)";
     ctx.fillText(isRushLayout ? "Watch Pass Cart!" : "Small-Batch Beans", 821, 115);
     ctx.fillText(isRushLayout ? "Watch Steam Hood!" : "Steamed Milk", 821, 131);
-    ctx.fillText(isRushLayout ? "6 Orders · 01:15" : "Fresh Croissants", 821, 147);
+    ctx.fillText(isRushLayout ? `6 Orders · ${formatClock(state.levelCfg.duration)}` : "Fresh Croissants", 821, 147);
 
     for (const lx of [266, 480, 694]) {
       ctx.strokeStyle = "rgba(128, 108, 90, 0.45)";

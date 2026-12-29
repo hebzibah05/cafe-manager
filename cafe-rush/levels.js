@@ -31,9 +31,12 @@
     applyOnlyInLevel: 2,
     requireClearPassOnServe: true,
     requireClearShutterOnPrep: true,
-    blockPenaltySatisfaction: 6,
+    // Iteration 1: fair blocker hit penalty with brief cooldown prevents instant multi-frame wipeouts
+    blockPenaltySatisfaction: 4,
+    blockPenaltyCooldownSeconds: 0.9,
     trayFreshnessSeconds: 7.5,
-    coldTrayPenaltySatisfaction: 8
+    coldTrayPenaltySatisfaction: 8,
+    minClearGapSeconds: 2.2
   });
 
   const LEVEL_CONFIGS = Object.freeze({
@@ -90,7 +93,8 @@
       isTraining: false,
       hazardsActive: true,
       usesCountdown: true,
-      duration: 75,
+      // Iteration 2: tightened countdown from 75s -> 42s for real rush urgency
+      duration: 42,
       targetOrders: 6,
       allowedStations: Object.freeze(["beans", "milk", "syrup", "pastry"]),
       allowedRecipes: Object.freeze(["espresso", "latte", "croissant", "vanilla", "caramel", "combo"]),
@@ -99,6 +103,10 @@
       patienceScale: 0.78,
       prepTimeScale: 0.9,
       spawnIntervalBase: 3.4,
+      // Iteration 3: brisker blocker sweep (1.0 -> 1.15) while preserving >=2.2s gap
+      blockerSpeedScale: 1.15,
+      maxActiveBlockers: 2,
+      minClearGapSeconds: 2.2,
       positionalCheck: false, // Full-shift rush accepts any order of ingredients on tray
       movingBlockers: true,
       blockers: Object.freeze([
@@ -167,7 +175,15 @@
   function createLevelBlockers(levelId) {
     const cfg = getLevelConfig(levelId);
     if (!cfg.movingBlockers || !cfg.blockers.length) return [];
-    return cloneBlockerList(cfg.blockers);
+    const scale = cfg.blockerSpeedScale || 1.0;
+    const limit = cfg.maxActiveBlockers || cfg.blockers.length;
+    return cloneBlockerList(
+      cfg.blockers.slice(0, limit).map((b) => ({
+        ...b,
+        vx: Math.round(b.vx * scale),
+        gapSeconds: Math.max(cfg.minClearGapSeconds || b.gapSeconds, b.gapSeconds)
+      }))
+    );
   }
 
   function resetLevelBlockers(blockers) {
