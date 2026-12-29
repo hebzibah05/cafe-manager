@@ -357,6 +357,31 @@
     };
   }
 
+  // Exact drawn composite sprite bounds for a customer (no loose invisible air box)
+  function getCustomerSpriteBounds(custObj, showServeChip = false) {
+    const cx = custObj.meta.centerX;
+    const parts = [
+      // Order bubble (bx=cx-80, by=66, w=160, h=74)
+      { x: cx - 80, y: 66, w: 160, h: 74 },
+      // Customer head + shoulders (cx±41, y=167..276)
+      { x: cx - 41, y: 167, w: 82, h: 109 }
+    ];
+    if (showServeChip) {
+      parts.push({ x: cx - 42, y: 54, w: 84, h: 17 });
+    }
+    return parts;
+  }
+
+  function hitTestCustomerSprite(custObj, px, py, showServeChip = false) {
+    const parts = getCustomerSpriteBounds(custObj, showServeChip);
+    for (const r of parts) {
+      if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   window.CafeObjects = {
     INGREDIENT_META,
     INGREDIENT_ORDER,
@@ -365,6 +390,8 @@
     resetRegistry,
     getRect,
     hitTest,
+    getCustomerSpriteBounds,
+    hitTestCustomerSprite,
     snapshotObject,
     snapshotRegistry,
     getStatePalette,

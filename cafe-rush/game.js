@@ -12,6 +12,7 @@
     createInteractiveRegistry,
     resetRegistry,
     hitTest,
+    hitTestCustomerSprite,
     getStatePalette,
     evaluateAttempt,
     checkStepPosition
@@ -227,6 +228,8 @@
       missed: 0,
       combo: 0,
       bestCombo: 0,
+      nextOrderId: 1,
+      creditedOrderIds: new Set(),
       customers: [null, null, null, null],
       spawnTimer: 0.7,
       particles: [],
@@ -534,8 +537,10 @@
     const maxPatience = Math.round(recipe.basePatience * rushScale);
 
     return {
+      orderId: state.nextOrderId++,
       slotIndex,
       recipe,
+      served: false,
       // Immutable expected sequence — never aliased or mutated by playerAttempt
       expectedOrder: Object.freeze([...recipe.ingredients]),
       patience: maxPatience,
@@ -604,6 +609,7 @@
 
     // Queue input so positional check runs inside existing update(dt)
     if (state.level === 0 || state.level === 1) {
+      if (state.playerAttempt.pendingInput) return;
       state.playerAttempt.pendingInput = { key, source };
       return;
     }
@@ -668,6 +674,7 @@
     const tray = state.objects.prepTray;
     const clearBtn = state.objects.clearButton;
     if (!isActiveInteractionMode() || state.playerAttempt.items.length === 0) return;
+    state.playerAttempt.pendingInput = null;
     state.playerAttempt.items = [];
     syncTrayFromAttempt();
     tray.shake = 0.24;
@@ -686,7 +693,9 @@
     const tray = state.objects.prepTray;
     const jar = state.objects.tipJar;
     const cx = custObj.meta.centerX;
-    if (!cust) return;
+    if (!cust || cust.served || custObj.state === "completed") return;
+    // Hard double-credit guard per unique orderId
+    if (state.creditedOrderIds.has(cust.orderId)) return;
 
     const attempt = state.playerAttempt.items;
     if (attempt.length === 0) {
@@ -707,6 +716,12 @@
       spawnFloatingText(cx, 94, state.isTraining ? "Check recipe!" : "Wrong mix!", "#C94C44", 15);
       return;
     }
+
+    // Lock order BEFORE awarding any revenue, tip, combo, or served increment
+    cust.served = true;
+    state.creditedOrderIds.add(cust.orderId);
+    state.playerAttempt.pendingInput = null;
+    state.customers[slotIndex] = null;
 
     const ratio = state.hazardsActive ? cust.patience / cust.maxPatience : 1;
     const isFast = ratio >= 0.58;
@@ -741,7 +756,6 @@
     custObj.completedTimer = 0.95;
     custObj.lastEarned = earned;
     custObj.state = "completed";
-    state.customers[slotIndex] = null;
 
     audio.serve(isFast);
     spawnParticles(cx, 142, isFast ? 15 : 10, isFast ? "#F5BE4F" : "#80B973", 92, 175, 4.2);
@@ -2481,9 +2495,11 @@
     }
 
     for (let i = 0; i < MAX_SLOTS; i += 1) {
-      if (!state.customers[i]) continue;
+      const cust = state.customers[i];
+      if (!cust) continue;
       const custObj = getCustomerObj(i);
-      if (hitTest(custObj, px, py)) {
+      const readyMatch = trayItems().length > 0 && evaluateAttempt(cust.expectedOrder, trayItems()).exactMatch;
+      if (hitTestCustomerSprite(custObj, px, py, readyMatch)) {
         pointer.hoverId = custObj.id;
         canvas.style.cursor = "pointer";
         syncObjectStates();
@@ -2553,8 +2569,11 @@
     }
 
     for (let i = 0; i < MAX_SLOTS; i += 1) {
-      if (!state.customers[i]) continue;
-      if (hitTest(getCustomerObj(i), px, py)) {
+      const cust = state.customers[i];
+      if (!cust) continue;
+      const custObj = getCustomerObj(i);
+      const readyMatch = trayItems().length > 0 && evaluateAttempt(cust.expectedOrder, trayItems()).exactMatch;
+      if (hitTestCustomerSprite(custObj, px, py, readyMatch)) {
         return { type: "SERVE", index: i };
       }
     }
