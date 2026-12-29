@@ -242,6 +242,27 @@ body {
   }
 }
 
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes gentlePulse {
+  0%,
+  100% {
+    box-shadow: 0 5px 0 #2e4e35, 0 10px 20px rgba(46, 78, 53, 0.34);
+  }
+  50% {
+    box-shadow: 0 5px 0 #2e4e35, 0 12px 26px rgba(95, 140, 103, 0.52);
+  }
+}
+
 .card {
   width: min(500px, 94%);
   padding: 22px 26px 20px;
@@ -250,6 +271,7 @@ body {
   border: 2.5px solid #d7b78c;
   box-shadow: 0 18px 40px rgba(32, 18, 10, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.85);
   text-align: center;
+  animation: cardEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .compact-card {
@@ -364,6 +386,7 @@ h2 {
   cursor: pointer;
   box-shadow: 0 5px 0 #2e4e35, 0 10px 20px rgba(46, 78, 53, 0.34);
   transition: transform 0.1s ease, filter 0.12s ease, box-shadow 0.1s ease;
+  animation: gentlePulse 2.8s ease-in-out infinite;
 }
 
 .primary-btn:hover {
@@ -498,5 +521,20 @@ h2 {
 
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Respect user motion preferences across the main interface */
+@media (prefers-reduced-motion: reduce) {
+  .overlay,
+  .card,
+  .primary-btn {
+    animation: none !important;
+  }
+
+  .bar-btn,
+  .primary-btn,
+  .secondary-btn {
+    transition: none !important;
   }
 }

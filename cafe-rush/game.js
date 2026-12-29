@@ -171,11 +171,22 @@
     }
   };
 
-  let mode = "title"; // "title" | "training" | "training_done" | "playing" | "paused" | "gameover"
+  let mode = "title"; // "title" | "training" | "training_done" | "level1" | "level2" | "playing" | "paused" | "gameover"
   let rafId = 0;
   let lastTimestamp = 0;
   let worldTime = 0;
   let dpr = 1;
+
+  // Respect OS/browser prefers-reduced-motion setting (safe fallback if matchMedia absent)
+  const motionQuery = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+  let motionReduced = Boolean(motionQuery && motionQuery.matches);
+  if (motionQuery && typeof motionQuery.addEventListener === "function") {
+    motionQuery.addEventListener("change", (ev) => {
+      motionReduced = Boolean(ev.matches);
+    });
+  }
 
   const pointer = { x: -1, y: -1, inside: false, hoverId: null };
   const heldKeys = new Set();
@@ -240,6 +251,7 @@
       revenue: 0,
       restockSpent: 0,
       satisfaction: 100,
+      displaySatisfaction: 100,
       served: 0,
       missed: 0,
       combo: 0,
@@ -1344,11 +1356,20 @@
     worldTime += dt;
 
     for (const mote of state.sunMotes) {
-      mote.x += mote.vx * dt;
-      mote.y += mote.vy * dt + Math.sin(worldTime * 0.9 + mote.x * 0.015) * 3 * dt;
-      if (mote.x > W + 8) mote.x = -8;
-      if (mote.y < 50) mote.y = 330;
-      if (mote.y > 336) mote.y = 54;
+      if (!motionReduced) {
+        mote.x += mote.vx * dt;
+        mote.y += mote.vy * dt + Math.sin(worldTime * 0.9 + mote.x * 0.015) * 3 * dt;
+        if (mote.x > W + 8) mote.x = -8;
+        if (mote.y < 50) mote.y = 330;
+        if (mote.y > 336) mote.y = 54;
+      }
+    }
+
+    // Smoothly ease displayed satisfaction meter toward authoritative game state
+    if (motionReduced) {
+      state.displaySatisfaction = state.satisfaction;
+    } else {
+      state.displaySatisfaction += (state.satisfaction - state.displaySatisfaction) * Math.min(1, dt * 8);
     }
 
     if (mode === "title" || mode === "training_done") {
@@ -1716,6 +1737,47 @@
     ctx.stroke();
   }
 
+  function drawCrossBadge(cx, cy, r = 8.5, bg = "#C93B32") {
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.38, cy - r * 0.38);
+    ctx.lineTo(cx + r * 0.38, cy + r * 0.38);
+    ctx.moveTo(cx + r * 0.38, cy - r * 0.38);
+    ctx.lineTo(cx - r * 0.38, cy + r * 0.38);
+    ctx.stroke();
+  }
+
+  // Distinct dashed coral-red outline + X badge for invalid actions (respects reduced motion)
+  function drawInvalidCue(x, y, w, h, r) {
+    ctx.save();
+    roundRectPath(x - 2, y - 2, w + 4, h + 4, r + 2);
+    ctx.fillStyle = "rgba(217, 56, 50, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "#D93832";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    drawCrossBadge(x + w - 4, y + 4, 8.5, "#C93B32");
+  }
+
+  // Crisp glowing emerald outline for valid/completed state
+  function drawSuccessOutline(x, y, w, h, r) {
+    ctx.save();
+    roundRectPath(x - 2, y - 2, w + 4, h + 4, r + 2);
+    ctx.strokeStyle = "#2E9E4D";
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawBackground() {
     const isRushLayout = state.level === 2;
     const wallGrad = ctx.createLinearGradient(0, 48, 0, 272);
@@ -1914,9 +1976,9 @@
       return;
     }
 
-    const slideY = (1 - cust.enterAnim) * 30;
-    const bob = Math.sin(cust.bobPhase) * 2.2;
-    const shakeX = cust.shake > 0 ? Math.sin(worldTime * 55) * 5.5 : 0;
+    const slideY = motionReduced ? 0 : (1 - cust.enterAnim) * 30;
+    const bob = motionReduced ? 0 : Math.sin(cust.bobPhase) * 2.2;
+    const shakeX = motionReduced || cust.shake <= 0 ? 0 : Math.sin(worldTime * 55) * 5.5;
     const cx = cxCenter + shakeX;
     const baseY = 276 + slideY + bob;
 
@@ -2302,8 +2364,8 @@
     const tray = state.objects.prepTray;
     const trayPal = getStatePalette(tray.state);
     const items = tray.items;
-    const shakeX = tray.shake > 0 ? Math.sin(worldTime * 60) * 5 : 0;
-    const popScale = 1 + Math.sin(tray.pop * Math.PI) * 0.05;
+    const shakeX = motionReduced || tray.shake <= 0 ? 0 : Math.sin(worldTime * 60) * 5;
+    const popScale = motionReduced ? 1 : 1 + Math.sin(tray.pop * Math.PI) * 0.05;
     ctx.save();
     ctx.translate(tray.position.x + tray.shape.w * 0.5 + shakeX, tray.position.y + tray.shape.h * 0.5);
     ctx.scale(popScale, popScale);
@@ -2426,7 +2488,10 @@
       ctx.fillText(INGREDIENT_META[k].label, sx + 26, sy + 14);
     }
 
-    if (tray.state === "completed") {
+    if (hasWrongFlash) {
+      drawInvalidCue(tray.position.x, tray.position.y, tray.shape.w, tray.shape.h, tray.shape.r);
+    } else if (tray.state === "completed") {
+      drawSuccessOutline(tray.position.x, tray.position.y, tray.shape.w, tray.shape.h, tray.shape.r);
       drawCheckBadge(tray.position.x + tray.shape.w - 4, tray.position.y + 4, 8.5, "#2E8547");
     }
 
@@ -2505,8 +2570,14 @@
 
       const stockRatio = st.stock / meta.maxStock;
       const lockedForLevel = !isStationAllowed(key);
-      const shakeX = st.shake > 0 ? Math.sin(worldTime * 55) * 5 : 0;
-      const pulseLift = st.pulse > 0 ? Math.sin(st.pulse * Math.PI) * 4 : st.state === "selected" && !lockedForLevel ? 2 : 0;
+      const shakeX = motionReduced || st.shake <= 0 ? 0 : Math.sin(worldTime * 55) * 5;
+      const pulseLift = motionReduced
+        ? 0
+        : st.pulse > 0
+        ? Math.sin(st.pulse * Math.PI) * 4
+        : st.state === "selected" && !lockedForLevel
+        ? 2
+        : 0;
 
       const x = st.position.x + shakeX;
       const y = st.position.y - pulseLift;
@@ -2601,7 +2672,12 @@
         ctx.fillText(rbLabel, rx + rb.shape.w * 0.5, ry + 15);
       }
 
-      if (st.state === "completed") {
+      const lastCheck = state.playerAttempt.lastCheck;
+      const isInvalidTarget = Boolean(lastCheck && !lastCheck.ok && lastCheck.actual === key);
+      if (isInvalidTarget) {
+        drawInvalidCue(x, y, st.shape.w, st.shape.h, st.shape.r);
+      } else if (st.state === "completed" && !lockedForLevel) {
+        drawSuccessOutline(x, y, st.shape.w, st.shape.h, st.shape.r);
         drawCheckBadge(x + st.shape.w - 4, y + 4, 8.5, "#2E8547");
       }
     }
@@ -2803,6 +2879,7 @@
     const satX = servedX + servedW + 10;
     const satW = W - 14 - satX;
     const sat = hud.satisfaction;
+    const displaySat = hud.frozen ? sat : Math.max(0, Math.min(100, state.displaySatisfaction));
     const satColor = sat >= 60 ? "#5DB572" : sat >= 32 ? "#E8A73A" : "#D95149";
     fillRoundRect(satX, 7, satW, 34, 9, "#4A2F1E", hud.frozen ? "#A8F0AE" : "#7D5636", 1.5);
     ctx.textAlign = "left";
@@ -2815,7 +2892,7 @@
     ctx.fillText(`${Math.round(sat)}%`, satX + satW - 12, 20);
 
     fillRoundRect(satX + 12, 25, satW - 24, 9, 4.5, "#2C1A10");
-    if (sat > 0) fillRoundRect(satX + 12, 25, Math.max(8, (satW - 24) * (sat / 100)), 9, 4.5, satColor);
+    if (displaySat > 0) fillRoundRect(satX + 12, 25, Math.max(8, (satW - 24) * (displaySat / 100)), 9, 4.5, satColor);
   }
 
   function drawBottomRecipeStrip() {
