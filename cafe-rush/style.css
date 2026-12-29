@@ -122,6 +122,19 @@ body {
   cursor: not-allowed;
 }
 
+.bar-btn[hidden] {
+  display: none;
+}
+
+.shift-bar-btn {
+  border-color: rgba(154, 224, 160, 0.65);
+  background: #3f6947;
+}
+
+.shift-bar-btn:hover:not(:disabled) {
+  background: #4e8058;
+}
+
 .retry-bar-btn:not(:disabled) {
   border-color: rgba(242, 190, 92, 0.58);
   background: #6b4323;
@@ -227,7 +240,7 @@ body {
 }
 
 .compact-card {
-  width: min(360px, 90%);
+  width: min(420px, 92%);
 }
 
 .summary-card {

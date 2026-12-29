@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Reserved top bar: title, brief objective, and persistent retry/controls -->
+    <!-- Reserved top bar: title, brief objective, and persistent controls -->
     <header class="chrome-bar top-bar">
       <div class="brand-group">
         <span class="brand-title">Morning Pour</span>
@@ -19,18 +19,22 @@
           <span id="mute-icon">🔊</span>
           <span class="btn-label">Sound</span>
         </button>
+        <button id="shift-bar-btn" class="bar-btn shift-bar-btn" type="button" title="Start Timed Shift" aria-label="Start timed shift" hidden>
+          <span>▶</span>
+          <span class="btn-label">Start Shift</span>
+        </button>
         <button id="pause-btn" class="bar-btn" type="button" title="Pause (P)" aria-label="Pause game" disabled>
           <span>⏸</span>
           <span class="btn-label">Pause</span>
         </button>
-        <button id="retry-bar-btn" class="bar-btn retry-bar-btn" type="button" title="Retry Shift (R)" aria-label="Retry shift" disabled>
+        <button id="retry-bar-btn" class="bar-btn retry-bar-btn" type="button" title="Retry (R)" aria-label="Retry" disabled>
           <span>↻</span>
           <span class="btn-label">Retry</span>
         </button>
       </div>
     </header>
 
-    <!-- Main playfield stage: fits 960x540 logical canvas with exact 16:9 ratio -->
+    <!-- Main playfield stage: fits exact 960x540 (16:9) logical canvas -->
     <main class="stage-area" id="stage-area">
       <div class="canvas-frame" id="canvas-frame">
         <canvas
@@ -45,8 +49,8 @@
             <div class="badge">Single-Screen 2D Cafe Sim · 960×540</div>
             <h1 id="game-title">Morning Pour</h1>
             <p class="subtitle">
-              Prepare orders while balancing ingredients, time, and customer
-              satisfaction across the morning rush.
+              Learn the cafe counter at your own pace in relaxed training — no
+              timer, no walkouts — then jump into the morning rush.
             </p>
 
             <div class="legend-grid">
@@ -68,9 +72,33 @@
               </div>
             </div>
 
-            <button id="start-btn" class="primary-btn" type="button">
-              Start Shift
-            </button>
+            <div class="btn-row">
+              <button id="start-btn" class="primary-btn" type="button">
+                Start Training
+              </button>
+              <button id="skip-shift-btn" class="secondary-btn" type="button">
+                Timed Shift
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section id="training-done-overlay" class="overlay" hidden aria-labelledby="training-done-title">
+          <div class="card compact-card">
+            <div class="badge">Training Complete</div>
+            <h2 id="training-done-title">Counter Ready!</h2>
+            <p class="subtitle">
+              You know how to prep drinks, serve orders, and restock supplies.
+              Ready to balance the live timer, patience, and rush recipes?
+            </p>
+            <div class="btn-row">
+              <button id="begin-shift-btn" class="primary-btn" type="button">
+                Start Timed Shift
+              </button>
+              <button id="practice-again-btn" class="secondary-btn" type="button">
+                Practice Again
+              </button>
+            </div>
           </div>
         </section>
 
@@ -128,9 +156,9 @@
       </div>
     </main>
 
-    <!-- Reserved bottom bar: always-visible controls & pointer coordinate readout -->
+    <!-- Reserved bottom bar: always-visible instructions & logical pointer coordinates -->
     <footer class="chrome-bar bottom-bar" aria-label="Instructions">
-      <div class="instructions-text">
+      <div class="instructions-text" id="instructions-text">
         <span><strong>Prep:</strong> Click stations or 1–4</span>
         <span class="sep">·</span>
         <span><strong>Restock:</strong> Q / W / E / T</span>
