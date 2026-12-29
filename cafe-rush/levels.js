@@ -14,6 +14,17 @@
     }));
   }
 
+  // Separate immutable constraint object applied ONLY to Level 2
+  const LEVEL2_CONSTRAINTS = Object.freeze({
+    id: "rush-pass-discipline",
+    applyOnlyInLevel: 2,
+    requireClearPassOnServe: true,
+    requireClearShutterOnPrep: true,
+    blockPenaltySatisfaction: 6,
+    trayFreshnessSeconds: 7.5,
+    coldTrayPenaltySatisfaction: 8
+  });
+
   const LEVEL_CONFIGS = Object.freeze({
     0: Object.freeze({
       id: 0,
@@ -33,7 +44,8 @@
       spawnIntervalBase: 5.0,
       positionalCheck: true,
       movingBlockers: false,
-      blockers: Object.freeze([])
+      blockers: Object.freeze([]),
+      constraints: null
     }),
 
     // Level 1 retains its exact original setup (Beans + Milk, Espresso + Latte, 2 seats, elapsed timer, no blockers)
@@ -55,7 +67,8 @@
       spawnIntervalBase: 5.0,
       positionalCheck: true,
       movingBlockers: false,
-      blockers: Object.freeze([])
+      blockers: Object.freeze([]),
+      constraints: null
     }),
 
     // Level 2 escalates with all 4 stations, 3 seats, tighter timing/countdown, and 2 moving blockers
@@ -102,7 +115,8 @@
           maxX: 842,
           vx: -142
         })
-      ])
+      ]),
+      constraints: LEVEL2_CONSTRAINTS
     }),
 
     // Full Shift (classic 2:00 morning rush, all 4 seats & all 7 recipes)
@@ -124,7 +138,8 @@
       spawnIntervalBase: 5.2,
       positionalCheck: false,
       movingBlockers: false,
-      blockers: Object.freeze([])
+      blockers: Object.freeze([]),
+      constraints: null
     })
   });
 
@@ -151,9 +166,16 @@
     return ax < bx + bw && ax + aw > bx;
   }
 
+  function getLevelConstraints(levelId) {
+    const cfg = getLevelConfig(levelId);
+    return cfg.constraints && cfg.constraints.applyOnlyInLevel === levelId ? cfg.constraints : null;
+  }
+
   window.CafeLevels = {
+    LEVEL2_CONSTRAINTS,
     LEVEL_CONFIGS,
     getLevelConfig,
+    getLevelConstraints,
     createLevelBlockers,
     resetLevelBlockers,
     isXOverlapping

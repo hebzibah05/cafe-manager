@@ -22,7 +22,7 @@
   if (!CafeLevels) {
     throw new Error("Morning Pour requires levels.js to load before game.js");
   }
-  const { getLevelConfig, createLevelBlockers, resetLevelBlockers, isXOverlapping } = CafeLevels;
+  const { getLevelConfig, getLevelConstraints, createLevelBlockers, resetLevelBlockers, isXOverlapping } = CafeLevels;
 
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
@@ -212,6 +212,7 @@
       objects,
       level: cfg.id,
       levelCfg: cfg,
+      levelConstraints: getLevelConstraints(cfg.id),
       levelTarget: cfg.targetOrders,
       allowedStations: [...cfg.allowedStations],
       maxSeats: cfg.maxSeats,
@@ -220,6 +221,8 @@
       pausedFromMode: null,
       playerAttempt: {
         items: [],
+        trayAgeSeconds: 0,
+        constraintViolations: 0,
         pendingInput: null,
         lastCheck: null,
         wrongEntries: 0,
@@ -747,8 +750,21 @@
     if (blocker) {
       st.shake = 0.26;
       state.blockerWarningTimer = 0.45;
-      audio.error();
-      spawnFloatingText(cx, cy - 8, "Shutter passing! Wait", "#B45309", 13);
+      if (state.levelConstraints && state.levelConstraints.requireClearShutterOnPrep) {
+        state.playerAttempt.constraintViolations += 1;
+        state.satisfaction = Math.max(0, state.satisfaction - state.levelConstraints.blockPenaltySatisfaction);
+        audio.error();
+        spawnFloatingText(
+          cx,
+          cy - 8,
+          `Shutter hit! -${state.levelConstraints.blockPenaltySatisfaction}%`,
+          "#C94C44",
+          13
+        );
+      } else {
+        audio.error();
+        spawnFloatingText(cx, cy - 8, "Shutter passing! Wait", "#B45309", 13);
+      }
       return;
     }
 
@@ -814,6 +830,7 @@
     if (!isActiveInteractionMode() || state.playerAttempt.items.length === 0) return;
     state.playerAttempt.pendingInput = null;
     state.playerAttempt.items = [];
+    state.playerAttempt.trayAgeSeconds = 0;
     syncTrayFromAttempt();
     tray.shake = 0.24;
     tray.state = "idle";
@@ -838,8 +855,21 @@
     if (passBlocker) {
       cust.shake = 0.24;
       state.blockerWarningTimer = 0.45;
-      audio.error();
-      spawnFloatingText(cx, 128, "Cart passing! Wait", "#B45309", 13.5);
+      if (state.levelConstraints && state.levelConstraints.requireClearPassOnServe) {
+        state.playerAttempt.constraintViolations += 1;
+        state.satisfaction = Math.max(0, state.satisfaction - state.levelConstraints.blockPenaltySatisfaction);
+        audio.error();
+        spawnFloatingText(
+          cx,
+          128,
+          `Cart blocked! -${state.levelConstraints.blockPenaltySatisfaction}%`,
+          "#C94C44",
+          13.5
+        );
+      } else {
+        audio.error();
+        spawnFloatingText(cx, 128, "Cart passing! Wait", "#B45309", 13.5);
+      }
       return;
     }
 
@@ -889,6 +919,7 @@
     }
 
     state.playerAttempt.items = [];
+    state.playerAttempt.trayAgeSeconds = 0;
     syncTrayFromAttempt();
     tray.pop = 1;
     tray.completedTimer = 0.7;
@@ -940,6 +971,8 @@
     state.playerAttempt.pendingInput = null;
     state.playerAttempt.lastCheck = null;
     state.playerAttempt.items = [];
+    state.playerAttempt.trayAgeSeconds = 0;
+    state.playerAttempt.constraintViolations = 0;
     state.playerAttempt.wrongEntries = 0;
     state.creditedOrderIds.clear();
     state.particles = [];
@@ -1486,6 +1519,31 @@
 
     syncObjectStates();
     updateParticles(dt);
+
+    // Level 2-only constraint: tray freshness timer (old hold-forever Level 1 tactic fails here)
+    const constraints = state.levelConstraints;
+    if (constraints && state.playerAttempt.items.length > 0 && constraints.trayFreshnessSeconds > 0) {
+      state.playerAttempt.trayAgeSeconds += dt;
+      if (state.playerAttempt.trayAgeSeconds >= constraints.trayFreshnessSeconds) {
+        const tray = state.objects.prepTray;
+        state.playerAttempt.items = [];
+        state.playerAttempt.trayAgeSeconds = 0;
+        state.playerAttempt.constraintViolations += 1;
+        syncTrayFromAttempt();
+        tray.shake = 0.34;
+        state.satisfaction = Math.max(0, state.satisfaction - constraints.coldTrayPenaltySatisfaction);
+        audio.dump();
+        spawnFloatingText(
+          tray.position.x + tray.shape.w * 0.5,
+          tray.position.y + 8,
+          `Went cold! -${constraints.coldTrayPenaltySatisfaction}% sat`,
+          "#C94C44",
+          14
+        );
+      }
+    } else if (state.playerAttempt.items.length === 0) {
+      state.playerAttempt.trayAgeSeconds = 0;
+    }
 
     if (state.hazardsActive) {
       if (state.level === 1 && state.served >= state.levelTarget) {
@@ -2294,6 +2352,16 @@
 
     if (tray.state === "completed") {
       drawCheckBadge(tray.position.x + tray.shape.w - 4, tray.position.y + 4, 8.5, "#2E8547");
+    }
+
+    // Level 2-only freshness bar along bottom rim of Prep Tray
+    if (state.levelConstraints && items.length > 0 && state.levelConstraints.trayFreshnessSeconds > 0) {
+      const freshRatio = Math.max(0, 1 - state.playerAttempt.trayAgeSeconds / state.levelConstraints.trayFreshnessSeconds);
+      const fx = tray.position.x + 14;
+      const fy = tray.position.y + tray.shape.h - 10;
+      const fw = tray.shape.w - 28;
+      fillRoundRect(fx, fy, fw, 5, 2.5, "#E0D1B8");
+      fillRoundRect(fx, fy, Math.max(4, fw * freshRatio), 5, 2.5, freshRatio > 0.45 ? "#4C9A63" : freshRatio > 0.22 ? "#E09F3E" : "#D14949");
     }
     ctx.restore();
 
