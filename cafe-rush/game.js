@@ -44,6 +44,7 @@
   const pauseBtn = document.getElementById("pause-btn");
   const muteBtn = document.getElementById("mute-btn");
   const muteIcon = document.getElementById("mute-icon");
+  const cueIndicator = document.getElementById("cue-indicator");
   const coordReadout = document.getElementById("coord-readout");
   const instructionsText = document.getElementById("instructions-text");
 
@@ -92,12 +93,39 @@
   const HAIR_COLORS = ["#2B1B13", "#58341E", "#8F582D", "#BF8A47", "#34343E", "#752B23"];
   const SHIRT_COLORS = ["#3D7868", "#BE563F", "#3F6296", "#8E5B86", "#B3802E", "#4E6A42", "#874242"];
 
-  // Web Audio synthesizer (no external files)
+  // Web Audio synthesizer: strictly unlocked after user input, with always-on visual equivalents
+  let cueTimer = 0;
+  function emitCueVisual(kind, label) {
+    if (!cueIndicator) return;
+    cueIndicator.classList.remove("cue-valid", "cue-warning", "cue-completion");
+    if (kind === "valid") {
+      cueIndicator.classList.add("cue-valid");
+      cueIndicator.textContent = label || "✓ Valid";
+      cueTimer = 0.85;
+    } else if (kind === "warning") {
+      cueIndicator.classList.add("cue-warning");
+      cueIndicator.textContent = label || "⚠ Warn";
+      cueTimer = 1.05;
+    } else if (kind === "completion") {
+      cueIndicator.classList.add("cue-completion");
+      cueIndicator.textContent = label || "★ Done";
+      cueTimer = 1.35;
+    } else {
+      cueIndicator.textContent = audio.muted ? "🔇 Muted" : "♪ Ready";
+    }
+  }
+
   const audio = {
     ctx: null,
     muted: false,
-    ensure() {
+    unlocked: false,
+    unlock() {
+      this.unlocked = true;
       if (this.muted) return null;
+      return this.ensure();
+    },
+    ensure() {
+      if (this.muted || !this.unlocked) return null;
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
@@ -128,46 +156,59 @@
       osc.stop(now + duration + 0.02);
     },
     startBell() {
-      this.tone(784, 784, 0.14, "triangle", 0.08, 0);
-      this.tone(1046, 1046, 0.28, "triangle", 0.09, 0.09);
+      this.unlock();
+      emitCueVisual("valid", "✓ Start");
+      this.tone(587, 587, 0.12, "triangle", 0.075, 0);
+      this.tone(880, 880, 0.22, "triangle", 0.085, 0.08);
     },
+    // Short warm ascending fifth (distinguishable positive action cue)
     stationStart(key) {
-      if (key === "beans") this.tone(240, 170, 0.16, "sawtooth", 0.035);
-      if (key === "milk") this.tone(420, 560, 0.14, "sine", 0.04);
-      if (key === "syrup") this.tone(520, 340, 0.09, "triangle", 0.06);
-      if (key === "pastry") this.tone(330, 400, 0.12, "triangle", 0.05);
+      const base = { beans: 440, milk: 494, syrup: 523, pastry: 392 }[key] || 440;
+      emitCueVisual("valid", `✓ ${key[0].toUpperCase() + key.slice(1)}`);
+      this.tone(base, base * 1.5, 0.11, "triangle", 0.06, 0);
     },
     stationDone(key) {
       const pitch = { beans: 523, milk: 587, syrup: 659, pastry: 740 }[key] || 600;
-      this.tone(pitch, pitch * 1.15, 0.12, "triangle", 0.06);
+      emitCueVisual("valid", "✓ Ready");
+      this.tone(pitch, pitch * 1.25, 0.12, "sine", 0.065, 0);
     },
     serve(fast) {
-      this.tone(659, 659, 0.11, "triangle", 0.08, 0);
-      this.tone(880, 880, 0.12, "triangle", 0.08, 0.07);
-      if (fast) this.tone(1174, 1174, 0.22, "triangle", 0.09, 0.14);
+      emitCueVisual("completion", fast ? "★ Fast!" : "★ Served");
+      this.tone(659, 659, 0.1, "triangle", 0.075, 0);
+      this.tone(880, 880, 0.11, "triangle", 0.08, 0.07);
+      if (fast) this.tone(1175, 1175, 0.2, "triangle", 0.085, 0.14);
     },
     restockStart() {
-      this.tone(294, 349, 0.1, "square", 0.03, 0);
+      emitCueVisual("valid", "✓ Restock");
+      this.tone(330, 440, 0.1, "triangle", 0.05, 0);
     },
     restockDone() {
-      this.tone(440, 554, 0.12, "triangle", 0.06, 0);
-      this.tone(659, 659, 0.14, "triangle", 0.06, 0.08);
+      emitCueVisual("valid", "✓ Full");
+      this.tone(523, 659, 0.11, "triangle", 0.06, 0);
+      this.tone(784, 784, 0.14, "triangle", 0.065, 0.08);
     },
+    // Distinct double low sawtooth warning pulse
     error() {
-      this.tone(200, 140, 0.16, "sawtooth", 0.05, 0);
+      emitCueVisual("warning", "⚠ Warn");
+      this.tone(220, 175, 0.09, "sawtooth", 0.05, 0);
+      this.tone(196, 155, 0.1, "sawtooth", 0.05, 0.1);
     },
     dump() {
-      this.tone(260, 110, 0.14, "triangle", 0.06, 0);
+      emitCueVisual("warning", "⚠ Cleared");
+      this.tone(280, 140, 0.12, "sawtooth", 0.04, 0);
     },
     angryLeave() {
-      this.tone(240, 180, 0.18, "sawtooth", 0.055, 0);
-      this.tone(180, 130, 0.26, "sawtooth", 0.055, 0.12);
+      emitCueVisual("warning", "⚠ Left!");
+      this.tone(220, 170, 0.14, "sawtooth", 0.055, 0);
+      this.tone(175, 120, 0.22, "sawtooth", 0.055, 0.14);
     },
+    // Distinct 4-note ascending completion arpeggio (C5 E5 G5 C6)
     finish() {
-      this.tone(523, 523, 0.15, "triangle", 0.08, 0);
-      this.tone(659, 659, 0.15, "triangle", 0.08, 0.12);
-      this.tone(784, 784, 0.18, "triangle", 0.08, 0.24);
-      this.tone(1046, 1046, 0.38, "triangle", 0.1, 0.36);
+      emitCueVisual("completion", "★ Complete");
+      this.tone(523, 523, 0.13, "triangle", 0.075, 0);
+      this.tone(659, 659, 0.13, "triangle", 0.08, 0.1);
+      this.tone(784, 784, 0.15, "triangle", 0.085, 0.2);
+      this.tone(1047, 1047, 0.34, "triangle", 0.095, 0.3);
     }
   };
 
@@ -1354,6 +1395,11 @@
 
   function update(dt) {
     worldTime += dt;
+
+    if (cueTimer > 0) {
+      cueTimer = Math.max(0, cueTimer - dt);
+      if (cueTimer === 0) emitCueVisual("idle");
+    }
 
     for (const mote of state.sunMotes) {
       if (!motionReduced) {
@@ -3349,8 +3395,10 @@
 
   function toggleMute() {
     audio.muted = !audio.muted;
+    if (!audio.muted) audio.unlock();
     muteIcon.textContent = audio.muted ? "🔇" : "🔊";
     muteBtn.setAttribute("aria-label", audio.muted ? "Unmute sound" : "Mute sound");
+    emitCueVisual("idle");
   }
 
   startBtn.addEventListener("click", startTraining);

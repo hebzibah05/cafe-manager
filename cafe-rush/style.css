@@ -91,6 +91,41 @@ body {
   flex-shrink: 0;
 }
 
+.cue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 240, 214, 0.24);
+  background: rgba(30, 17, 10, 0.55);
+  color: #e4cfb4;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cue-pill.cue-valid {
+  background: #2b6b3a;
+  border-color: #8ee395;
+  color: #f0fff0;
+}
+
+.cue-pill.cue-warning {
+  background: #8a2c24;
+  border-color: #f28b82;
+  color: #fff2f0;
+}
+
+.cue-pill.cue-completion {
+  background: #8c6318;
+  border-color: #ffd166;
+  color: #fffbe8;
+}
+
 .bar-btn {
   display: inline-flex;
   align-items: center;
