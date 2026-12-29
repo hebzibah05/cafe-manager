@@ -245,8 +245,84 @@
       screenFlash: 0,
       screenFlashColor: "rgba(255, 255, 255, 0)",
       endedEarly: false,
-      levelWon: false
+      levelWon: false,
+      frozenHudSnapshot: null
     };
+  }
+
+  function buildHudSnapshot() {
+    const net = state.revenue - state.restockSpent;
+    if (state.level === 0) {
+      const doneSteps = state.trainingStep >= 3 && mode === "training_done" ? 3 : Math.min(3, state.trainingStep);
+      return {
+        level: 0,
+        frozen: Boolean(state.frozenHudSnapshot),
+        label: "TRAINING",
+        progressText: `${doneSteps}/3`,
+        progressRatio: doneSteps / 3,
+        elapsedSec: state.elapsed,
+        timeLeftSec: 0,
+        usesCountdown: false,
+        netProfit: net,
+        revenue: state.revenue,
+        served: state.served,
+        missed: state.missed,
+        errors: state.playerAttempt.wrongEntries,
+        combo: state.combo,
+        satisfaction: Math.max(0, Math.min(100, state.satisfaction))
+      };
+    }
+    if (state.level === 1) {
+      return {
+        level: 1,
+        frozen: Boolean(state.frozenHudSnapshot),
+        label: "LVL 1",
+        progressText: `${state.served}/${state.levelTarget}`,
+        progressRatio: state.levelTarget > 0 ? Math.min(1, state.served / state.levelTarget) : 0,
+        elapsedSec: state.elapsed,
+        timeLeftSec: 0,
+        usesCountdown: false,
+        netProfit: net,
+        revenue: state.revenue,
+        served: state.served,
+        missed: state.missed,
+        errors: state.playerAttempt.wrongEntries,
+        combo: state.combo,
+        satisfaction: Math.max(0, Math.min(100, state.satisfaction))
+      };
+    }
+    return {
+      level: 2,
+      frozen: Boolean(state.frozenHudSnapshot),
+      label: getShiftPhase(state.elapsed).toUpperCase(),
+      progressText: `${state.served}`,
+      progressRatio: Math.max(0, Math.min(1, state.timeLeft / SHIFT_DURATION)),
+      elapsedSec: state.elapsed,
+      timeLeftSec: state.timeLeft,
+      usesCountdown: true,
+      netProfit: net,
+      revenue: state.revenue,
+      served: state.served,
+      missed: state.missed,
+      errors: state.playerAttempt.wrongEntries,
+      combo: state.combo,
+      satisfaction: Math.max(0, Math.min(100, state.satisfaction))
+    };
+  }
+
+  function freezeHudReadout() {
+    if (!state.frozenHudSnapshot) {
+      const snap = buildHudSnapshot();
+      snap.frozen = true;
+      state.frozenHudSnapshot = Object.freeze(snap);
+    }
+  }
+
+  function formatClock(totalSeconds) {
+    const clamped = Math.max(0, Math.floor(totalSeconds));
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
 
   function isStationAllowed(key) {
@@ -866,7 +942,9 @@
   }
 
   function completeTraining() {
+    state.trainingStep = 3;
     mode = "training_done";
+    freezeHudReadout();
     shiftBarBtn.hidden = false;
     pauseBtn.disabled = true;
     trainingDoneOverlay.hidden = false;
@@ -891,6 +969,7 @@
     mode = "gameover";
     state.levelWon = won;
     state.endedEarly = !won;
+    freezeHudReadout();
     pauseBtn.disabled = true;
     retryBarBtn.disabled = false;
     shiftBarBtn.hidden = false;
@@ -938,6 +1017,7 @@
   function finishShift(endedEarly) {
     mode = "gameover";
     state.endedEarly = endedEarly;
+    freezeHudReadout();
     pauseBtn.disabled = true;
     retryBarBtn.disabled = false;
     pauseOverlay.hidden = true;
@@ -1006,7 +1086,9 @@
 
     if (state.hazardsActive) {
       state.elapsed += dt;
-      state.timeLeft = Math.max(0, SHIFT_DURATION - state.elapsed);
+      if (state.level === 2) {
+        state.timeLeft = Math.max(0, SHIFT_DURATION - state.elapsed);
+      }
     }
 
     if (state.screenFlash > 0) state.screenFlash = Math.max(0, state.screenFlash - dt * 0.8);
@@ -1203,9 +1285,9 @@
         else finishShift(true);
         return;
       }
-      if (state.timeLeft <= 0) {
-        if (state.level === 1) finishLevel1(false);
-        else finishShift(false);
+      // Countdown end only applies to Full Shift (level 2), not Level 1
+      if (state.level === 2 && state.timeLeft <= 0) {
+        finishShift(false);
       }
     }
   }
@@ -2227,92 +2309,119 @@
   }
 
   function drawTopHUD() {
+    const hud = state.frozenHudSnapshot || buildHudSnapshot();
+
     const hudGrad = ctx.createLinearGradient(0, 0, 0, 48);
     hudGrad.addColorStop(0, "#3A2214");
     hudGrad.addColorStop(1, "#2A180D");
     ctx.fillStyle = hudGrad;
     ctx.fillRect(0, 0, W, 48);
-    ctx.fillStyle = "#D99B38";
+    ctx.fillStyle = hud.frozen ? "#7FC488" : "#D99B38";
     ctx.fillRect(0, 46.5, W, 2);
 
-    if (!state.hazardsActive) {
-      fillRoundRect(14, 7, 186, 34, 9, "#2D4F35", "#7FC488", 1.8);
+    // 1. Progress / Clock slot (no countdown in Training or Level 1; countdown only in Full Shift)
+    if (hud.level === 0) {
+      fillRoundRect(14, 7, 206, 34, 9, "#2D4F35", hud.frozen ? "#A8F0AE" : "#7FC488", hud.frozen ? 2.2 : 1.8);
       ctx.textAlign = "left";
       ctx.fillStyle = "#D7F6D5";
-      ctx.font = "bold 12.5px 'Trebuchet MS', sans-serif";
-      ctx.fillText("NO TIMER", 28, 23);
-      ctx.fillStyle = "#A9DAA9";
       ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
-      ctx.fillText(`TRAINING · ${Math.min(3, state.trainingStep + 1)}/3`, 28, 36);
-      for (let i = 0; i < 3; i += 1) {
-        const done = state.trainingStep > i || (i === 0 && state.firstHintCleared);
-        ctx.fillStyle = done ? "#9AE89C" : "rgba(255, 255, 255, 0.25)";
-        ctx.beginPath();
-        ctx.arc(154 + i * 16, 24, 5, 0, Math.PI * 2);
-        ctx.fill();
+      ctx.fillText(hud.frozen ? "TRAINING · DONE ✓" : "TRAINING · NO TIMER", 26, 20);
+      fillRoundRect(26, 25, 146, 9, 4.5, "#1E3824");
+      if (hud.progressRatio > 0) {
+        fillRoundRect(26, 25, Math.max(8, 146 * hud.progressRatio), 9, 4.5, "#8BE08F");
       }
-    } else {
-      const mins = Math.floor(state.timeLeft / 60);
-      const secs = Math.floor(state.timeLeft % 60);
-      const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-      const urgent = state.timeLeft <= 20;
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#FFF8E6";
+      ctx.font = "bold 11.5px 'Trebuchet MS', sans-serif";
+      ctx.fillText(hud.progressText, 208, 33);
+    } else if (hud.level === 1) {
+      // Compact Level 1 HUD: Goal progress bar + elapsed time (counts UP, no forced countdown)
+      fillRoundRect(14, 7, 224, 34, 9, hud.frozen ? "#2D4F35" : "#433120", hud.frozen ? "#A8F0AE" : "#C99A4E", hud.frozen ? 2.2 : 1.6);
+      ctx.textAlign = "left";
+      ctx.fillStyle = hud.frozen ? "#D7F6D5" : "#F3D39E";
+      ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
+      ctx.fillText(hud.frozen ? `LVL 1 · DONE` : `LVL 1 GOAL`, 26, 20);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#FFF6E3";
+      ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
+      ctx.fillText(`⏱ ${formatClock(hud.elapsedSec)}`, 226, 20);
 
-      fillRoundRect(14, 7, 186, 34, 9, urgent ? "#6E231F" : "#4E3220", urgent ? "#E5655B" : "#7D5636", 1.5);
+      fillRoundRect(26, 25, 162, 9, 4.5, "#281A10");
+      if (hud.progressRatio > 0) {
+        fillRoundRect(26, 25, Math.max(8, 162 * hud.progressRatio), 9, 4.5, "#67C875");
+      }
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#DDF8DC";
+      ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
+      ctx.fillText(hud.progressText, 226, 33);
+    } else {
+      const urgent = hud.timeLeftSec <= 20;
+      fillRoundRect(14, 7, 186, 34, 9, urgent ? "#6E231F" : "#4E3220", hud.frozen ? "#A8F0AE" : urgent ? "#E5655B" : "#7D5636", hud.frozen ? 2 : 1.5);
       ctx.textAlign = "left";
       ctx.fillStyle = urgent ? "#FFC5BF" : "#F3D39E";
       ctx.font = "bold 17px 'Trebuchet MS', sans-serif";
-      ctx.fillText(`⏱ ${timeStr}`, 25, 30);
+      ctx.fillText(`⏱ ${formatClock(hud.timeLeftSec)}`, 25, 30);
       ctx.fillStyle = "#E5CFB1";
       ctx.font = "bold 9.5px 'Trebuchet MS', sans-serif";
-      ctx.fillText(getShiftPhase(state.elapsed).toUpperCase(), 108, 28.5);
+      ctx.fillText(hud.frozen ? "DONE" : hud.label, 108, 28.5);
     }
 
-    const net = state.revenue - state.restockSpent;
-    fillRoundRect(210, 7, 188, 34, 9, "#4A2F1E", "#7D5636", 1.5);
-    ctx.fillStyle = "#D9B98A";
-    ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
-    ctx.fillText("PROFIT", 222, 19);
-    ctx.fillStyle = net < 0 ? "#F29189" : "#9AE29E";
-    ctx.font = "bold 16.5px 'Trebuchet MS', sans-serif";
-    ctx.fillText(`${net < 0 ? "-" : ""}$${Math.abs(net)}`, 222, 36);
-    ctx.fillStyle = "#F5D289";
-    ctx.font = "bold 10.5px 'Trebuchet MS', sans-serif";
-    ctx.textAlign = "right";
-    ctx.fillText(`REV $${state.revenue}`, 386, 28.5);
+    const scoreX = hud.level === 1 ? 248 : hud.level === 0 ? 230 : 210;
+    const scoreW = hud.level === 1 ? 174 : 184;
+    fillRoundRect(scoreX, 7, scoreW, 34, 9, "#4A2F1E", "#7D5636", 1.5);
     ctx.textAlign = "left";
-
-    fillRoundRect(408, 7, 204, 34, 9, "#4A2F1E", "#7D5636", 1.5);
     ctx.fillStyle = "#D9B98A";
     ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
-    ctx.fillText("SERVED", 420, 19);
-    ctx.fillStyle = "#FFF3DC";
-    ctx.font = "bold 16.5px 'Trebuchet MS', sans-serif";
-    ctx.fillText(`${state.served}`, 420, 36);
-    ctx.fillStyle = state.hazardsActive ? "#E89B90" : "#B5CDB7";
+    ctx.fillText(hud.level === 1 ? "SCORE / PROFIT" : "PROFIT", scoreX + 11, 19);
+    ctx.fillStyle = hud.netProfit < 0 ? "#F29189" : "#9AE29E";
+    ctx.font = "bold 16px 'Trebuchet MS', sans-serif";
+    ctx.fillText(`${hud.netProfit < 0 ? "-" : ""}$${Math.abs(hud.netProfit)}`, scoreX + 11, 36);
+    ctx.fillStyle = "#F5D289";
     ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
-    ctx.fillText(state.hazardsActive ? `MISS ${state.missed}` : "HAZARDS OFF", 462, 28.5);
-    if (state.hazardsActive && state.combo >= 2) {
-      fillRoundRect(544, 13, 56, 22, 6, "#D48C22");
+    ctx.textAlign = "right";
+    ctx.fillText(`REV $${hud.revenue}`, scoreX + scoreW - 10, 28.5);
+
+    const servedX = scoreX + scoreW + 10;
+    const servedW = hud.level === 1 ? 196 : 196;
+    fillRoundRect(servedX, 7, servedW, 34, 9, "#4A2F1E", "#7D5636", 1.5);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#D9B98A";
+    ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
+    ctx.fillText("SERVED", servedX + 11, 19);
+    ctx.fillStyle = "#FFF3DC";
+    ctx.font = "bold 16px 'Trebuchet MS', sans-serif";
+    ctx.fillText(`${hud.served}`, servedX + 11, 36);
+    ctx.fillStyle = hud.level === 0 ? "#B5CDB7" : hud.level === 1 ? "#F4C187" : "#E89B90";
+    ctx.font = "bold 10px 'Trebuchet MS', sans-serif";
+    ctx.fillText(
+      hud.level === 0 ? "HAZARDS OFF" : hud.level === 1 ? `ERR ${hud.errors}` : `MISS ${hud.missed}`,
+      servedX + 54,
+      28.5
+    );
+    if (hud.level === 2 && hud.combo >= 2) {
+      fillRoundRect(servedX + 130, 13, 56, 22, 6, "#D48C22");
       ctx.fillStyle = "#FFFDF7";
       ctx.font = "bold 11px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(`${state.combo}x 🔥`, 572, 28);
-      ctx.textAlign = "left";
+      ctx.fillText(`${hud.combo}x 🔥`, servedX + 158, 28);
     }
 
-    const sat = Math.max(0, Math.min(100, state.satisfaction));
+    const satX = servedX + servedW + 10;
+    const satW = W - 14 - satX;
+    const sat = hud.satisfaction;
     const satColor = sat >= 60 ? "#5DB572" : sat >= 32 ? "#E8A73A" : "#D95149";
-    fillRoundRect(622, 7, 324, 34, 9, "#4A2F1E", "#7D5636", 1.5);
+    fillRoundRect(satX, 7, satW, 34, 9, "#4A2F1E", hud.frozen ? "#A8F0AE" : "#7D5636", 1.5);
+    ctx.textAlign = "left";
     ctx.fillStyle = "#D9B98A";
     ctx.font = "bold 9px 'Trebuchet MS', sans-serif";
-    ctx.fillText(state.hazardsActive ? "SATISFACTION" : "SATISFACTION (SAFE)", 635, 20);
+    ctx.fillText(hud.level === 0 ? "SATISFACTION (SAFE)" : hud.frozen ? "SATISFACTION (FINAL)" : "SATISFACTION", satX + 12, 20);
     ctx.textAlign = "right";
     ctx.fillStyle = "#FFF4E0";
     ctx.font = "bold 12px 'Trebuchet MS', sans-serif";
-    ctx.fillText(`${Math.round(sat)}%`, 933, 20);
+    ctx.fillText(`${Math.round(sat)}%`, satX + satW - 12, 20);
 
-    fillRoundRect(635, 25, 298, 9, 4.5, "#2C1A10");
-    if (sat > 0) fillRoundRect(635, 25, Math.max(8, 298 * (sat / 100)), 9, 4.5, satColor);
+    fillRoundRect(satX + 12, 25, satW - 24, 9, 4.5, "#2C1A10");
+    if (sat > 0) fillRoundRect(satX + 12, 25, Math.max(8, (satW - 24) * (sat / 100)), 9, 4.5, satColor);
   }
 
   function drawBottomRecipeStrip() {
