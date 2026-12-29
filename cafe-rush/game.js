@@ -46,7 +46,6 @@
   const muteBtn = document.getElementById("mute-btn");
   const muteIcon = document.getElementById("mute-icon");
   const cueIndicator = document.getElementById("cue-indicator");
-  const coordReadout = document.getElementById("coord-readout");
   const instructionsText = document.getElementById("instructions-text");
 
   const titleOverlay = document.getElementById("title-overlay");
@@ -662,15 +661,8 @@
     };
   }
 
-  function updateCoordReadout(x, y, inside) {
-    if (!coordReadout) return;
-    if (!inside) {
-      coordReadout.textContent = "Canvas 960×540 · (—, —)";
-      return;
-    }
-    const rx = Math.round(Math.max(0, Math.min(W, x)));
-    const ry = Math.round(Math.max(0, Math.min(H, y)));
-    coordReadout.textContent = `Canvas 960×540 · (${rx}, ${ry})`;
+  function updateCoordReadout() {
+    // Debug coordinate overlay removed for static release
   }
 
   function getShiftPhase(elapsed) {
@@ -3155,7 +3147,6 @@
     drawTopHUD();
     drawBottomRecipeStrip();
     drawParticlesAndPopups();
-    drawCornerBrackets();
 
     if (state.screenFlash > 0) {
       ctx.fillStyle = state.screenFlashColor;
